@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>3D Keen + Towers Hybrid Puzzle (Head-to-Head Spectator Mode)</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --border: #475569;
+    --accent: #38bdf8;
+    --opp: #f43f5e;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --error: #f87171;
+    --success: #4ade80;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    display: flex;
+    flex-direction: row;
+  }
+
+  /* Left Pane: 2D Puzzle UI + Opponent Spectator Block */
+  #ui-layer {
+    flex: 0 0 430px;
+    height: 100vh;
+    background: #0f172a;
+    border-right: 1px solid var(--border);
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    overflow-y: auto;
+    text-align: center;
+    z-index: 10;
+    box-shadow: 6px 0 24px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Right Pane: Dedicated 3D Viewport */
+  #canvas-container {
+    flex: 1;
+    height: 100vh;
+    position: relative;
+    overflow: hidden;
+    background: #070b14;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+
+  #canvas-container:active {
+    cursor: grabbing;
+  }
+
+  #canvas-container canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  h1 { font-size: 1.4rem; margin-bottom: 4px; color: var(--accent); }
+  p.subtitle { font-size: 0.8rem; color: var(--muted); max-width: 350px; margin: 0 auto 12px; line-height: 1.35; }
+
+  .board-wrapper {
+    display: grid;
+    grid-template-columns: 30px repeat(4, 56px) 30px;
+    grid-template-rows: 30px repeat(4, 56px) 30px;
+    gap: 4px;
+    justify-content: center;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .clue-tower {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .cell {
+    width: 56px;
+    height: 56px;
+    background: var(--panel);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #334155;
+    border-radius: 6px;
+  }
+
+  .cage-top { border-top: 3px solid #f59e0b; }
+  .cage-bottom { border-bottom: 3px solid #f59e0b; }
+  .cage-left { border-left: 3px solid #f59e0b; }
+  .cage-right { border-right: 3px solid #f59e0b; }
+
+  .cage-label {
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #fbbf24;
+    pointer-events: none;
+  }
+
+  .cell input {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-size: 1.35rem;
+    font-weight: 700;
+    text-align: center;
+    outline: none;
+    caret-color: var(--accent);
+    padding-top: 8px;
+  }
+
+  .cell input:focus {
+    background: rgba(56, 189, 248, 0.15);
+    border-radius: 4px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+  }
+
+  button {
+    background: var(--accent);
+    color: #0f172a;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: transform 0.1s, filter 0.2s;
+  }
+
+  button:hover { filter: brightness(1.1); }
+  button:active { transform: scale(0.97); }
+  button.secondary { background: #334155; color: var(--text); }
+
+  #status {
+    margin-top: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    min-height: 18px;
+  }
+
+  /* ==========================================
+     OPPONENT / SPECTATOR BLOCK STYLES
+     ========================================== */
+  #opponent-block {
+    width: 100%;
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: rgba(30, 41, 59, 0.75);
+    border: 1px solid #334155;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .opp-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #334155;
+    padding-bottom: 8px;
+  }
+
+  .opp-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #fda4af;
+  }
+
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--opp);
+    box-shadow: 0 0 8px var(--opp);
+    animation: pulse 1.4s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.85); }
+  }
+
+  #broadcast-btn {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+  }
+
+  #broadcast-btn.off {
+    background: rgba(148, 163, 184, 0.12);
+    color: var(--muted);
+    border-color: #475569;
+  }
+
+  .opp-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .opp-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 28px);
+    grid-template-rows: repeat(4, 28px);
+    gap: 3px;
+    background: #0f172a;
+    padding: 5px;
+    border-radius: 8px;
+    border: 1px solid #334155;
+  }
+
+  .opp-cell {
+    width: 28px;
+    height: 28px;
+    background: #1e293b;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #fda4af;
+    border: 1px solid #334155;
+    transition: background 0.2s, transform 0.15s;
+  }
+
+  .opp-cell.recent {
+    background: rgba(244, 63, 94, 0.28);
+    border-color: var(--opp);
+    transform: scale(1.06);
+  }
+
+  .opp-stats {
+    flex: 1;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .opp-stat-row {
+    font-size: 0.78rem;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .opp-stat-row strong {
+    color: var(--text);
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 6px;
+    background: #0f172a;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #fb7185, #f43f5e);
+    transition: width 0.3s ease;
+  }
+
+  #opp-status-text {
+    font-size: 0.76rem;
+    color: #fda4af;
+    font-weight: 600;
+  }
+
+  /* HUD Badge inside the 3D pane */
+  #hud-3d {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid var(--accent);
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    color: var(--accent);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .cam-controls {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    z-index: 20;
+    display: flex;
+    gap: 8px;
+  }
+
+  .cam-btn {
+    background: rgba(30, 41, 59, 0.9);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 7px 12px;
+    font-size: 0.78rem;
+  }
+
+  @media (max-width: 820px) {
+    body { flex-direction: column; overflow-y: auto; height: auto; }
+    #ui-layer { flex: 0 0 auto; width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    #canvas-container { flex: none; width: 100%; height: 420px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="ui-layer">
+  <h1>Keen + Towers</h1>
+  <p class="subtitle">Fill 1–4 in every row & column. Satisfy math cages inside and tower sightlines outside.</p>
+
+  <div class="board-wrapper" id="board"></div>
+
+  <div class="controls">
+    <button onclick="checkPuzzle()">Check Puzzle</button>
+    <button class="secondary" onclick="newPuzzle()">New Puzzle</button>
+  </div>
+  <div id="status"></div>
+
+  <!-- OPPONENT & SPECTATOR WATCH BLOCK -->
+  <div id="opponent-block">
+    <div class="opp-header">
+      <div class="opp-title">
+        <span class="live-dot"></span>
+        <span>Opponent Live Feed (AI Rival)</span>
+      </div>
+      <button id="broadcast-btn" onclick="toggleBroadcast()" title="Toggle whether opponent can watch your live board">
+        👁️ My Board: Visible
+      </button>
+    </div>
+
+    <div class="opp-body">
+      <div class="opp-mini-grid" id="opp-board"></div>
+      <div class="opp-stats">
+        <div class="opp-stat-row">
+          <span>Rival Progress:</span>
+          <strong id="opp-progress-label">0 / 16 (0%)</strong>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="opp-progress-bar"></div>
+        </div>
+        <div class="opp-stat-row">
+          <span>Spectator Status:</span>
+          <strong id="spectator-sync-label" style="color: #38bdf8;">Watching You</strong>
+        </div>
+        <div id="opp-status-text">Rival is analyzing cages...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="canvas-container">
+  <div class="cam-controls">
+    <button class="cam-btn" onclick="focusCamera('both')">Both Boards</button>
+    <button class="cam-btn" onclick="focusCamera('player')">My Towers</button>
+    <button class="cam-btn" onclick="focusCamera('opponent')">Rival Towers</button>
+  </div>
+  <div id="hud-3d">Left: Your Skyline (Blue) • Right: Opponent Skyline (Crimson) • Drag to orbit</div>
+</div>
+
+<script>
+// ==========================================
+// 1. PUZZLE DATA & GENERATOR (4x4)
+// ==========================================
+const SIZE = 4;
+let solution = [];
+let cages = [];
+let towerClues = { top: [], bottom: [], left: [], right: [] };
+
+// Player state
+let gridValues = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+let displayHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+let targetHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+let lastEdited = { r: -1, c: -1 };
+
+// Opponent state
+let oppGridValues = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+let oppDisplayHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+let oppTargetHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+let oppLastEdited = { r: -1, c: -1 };
+let oppMoveQueue = [];
+let oppTimer = null;
+let oppSolved = false;
+let isBroadcastingToOpponent = true;
+
+function generateLatinSquare() {
+  const base = [
+    [1, 2, 3, 4],
+    [2, 3, 4, 1],
+    [3, 4, 1, 2],
+    [4, 1, 2, 3]
+  ];
+  const perm = () => [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+  const rPerm = perm(), cPerm = perm(), nPerm = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+  return rPerm.map(r => cPerm.map(c => nPerm[base[r][c] - 1]));
+}
+
+function countVisible(arr) {
+  let max = 0, count = 0;
+  for (let h of arr) {
+    if (h > max) { max = h; count++; }
+  }
+  return count;
+}
+
+function computeTowerClues(grid) {
+  const top = [], bottom = [], left = [], right = [];
+  for (let i = 0; i < SIZE; i++) {
+    const col = grid.map(r => r[i]);
+    top.push(countVisible(col));
+    bottom.push(countVisible([...col].reverse()));
+    left.push(countVisible(grid[i]));
+    right.push(countVisible([...grid[i]].reverse()));
+  }
+  return { top, bottom, left, right };
+}
+
+function generateCages(grid) {
+  const visited = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+  const newCages = [];
+
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (visited[r][c]) continue;
+      const cells = [[r, c]];
+      visited[r][c] = true;
+
+      const neighbors = [[r+1,c],[r,c+1]].filter(([nr,nc]) => nr < SIZE && nc < SIZE && !visited[nr][nc]);
+      if (neighbors.length > 0 && Math.random() > 0.25) {
+        const [nr, nc] = neighbors[Math.floor(Math.random() * neighbors.length)];
+        cells.push([nr, nc]);
+        visited[nr][nc] = true;
+      }
+
+      if (cells.length === 1) {
+        newCages.push({ cells, label: `${grid[r][c]}`, target: grid[r][c], op: '=' });
+      } else {
+        const v1 = grid[cells[0][0]][cells[0][1]];
+        const v2 = grid[cells[1][0]][cells[1][1]];
+        const ops = ['+', '-', '×'];
+        if (Math.max(v1,v2) % Math.min(v1,v2) === 0) ops.push('÷');
+        const op = ops[Math.floor(Math.random() * ops.length)];
+        let target = 0;
+        if (op === '+') target = v1 + v2;
+        if (op === '-') target = Math.abs(v1 - v2);
+        if (op === '×') target = v1 * v2;
+        if (op === '÷') target = Math.max(v1, v2) / Math.min(v1, v2);
+        newCages.push({ cells, label: `${target}${op}`, target, op });
+      }
+    }
+  }
+  return newCages;
+}
+
+// ==========================================
+// 2. OPPONENT LIVE SIMULATION & SPECTATOR SYNC
+// ==========================================
+function toggleBroadcast() {
+  isBroadcastingToOpponent = !isBroadcastingToOpponent;
+  const btn = document.getElementById('broadcast-btn');
+  const syncLabel = document.getElementById('spectator-sync-label');
+
+  if (isBroadcastingToOpponent) {
+    btn.textContent = '👁️ My Board: Visible';
+    btn.classList.remove('off');
+    syncLabel.textContent = 'Watching You';
+    syncLabel.style.color = '#38bdf8';
+  } else {
+    btn.textContent = '🙈 My Board: Hidden';
+    btn.classList.add('off');
+    syncLabel.textContent = 'Blocked (Fog)';
+    syncLabel.style.color = '#94a3b8';
+  }
+}
+
+function broadcastPlayerMove(r, c, val) {
+  if (!isBroadcastingToOpponent || oppSolved) return;
+
+  if (val === 4 && Math.random() > 0.45) {
+    document.getElementById('opp-status-text').textContent = `Rival saw your 4-tower at (${r+1},${c+1})!`;
+  }
+}
+
+function renderOpponentMiniBoard() {
+  const oppBoard = document.getElementById('opp-board');
+  oppBoard.innerHTML = '';
+  let filledCount = 0;
+
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'opp-cell';
+      const val = oppGridValues[r][c];
+      if (val > 0) {
+        filledCount++;
+        cell.textContent = val;
+        if (r === oppLastEdited.r && c === oppLastEdited.c) {
+          cell.classList.add('recent');
+        }
+      } else {
+        cell.textContent = '·';
+        cell.style.color = '#475569';
+      }
+      oppBoard.appendChild(cell);
+    }
+  }
+
+  const pct = Math.round((filledCount / 16) * 100);
+  document.getElementById('opp-progress-label').textContent = `${filledCount} / 16 (${pct}%)`;
+  document.getElementById('opp-progress-bar').style.width = `${pct}%`;
+}
+
+function startOpponentSimulation() {
+  if (oppTimer) clearTimeout(oppTimer);
+  oppSolved = false;
+  oppGridValues = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+  oppTargetHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+  oppLastEdited = { r: -1, c: -1 };
+
+  const singleCells = [];
+  const multiCells = [];
+  cages.forEach(cage => {
+    if (cage.cells.length === 1) singleCells.push(cage.cells[0]);
+    else cage.cells.forEach(cell => multiCells.push(cell));
+  });
+
+  singleCells.sort(() => Math.random() - 0.5);
+  multiCells.sort(() => Math.random() - 0.5);
+  oppMoveQueue = [...singleCells, ...multiCells];
+
+  renderOpponentMiniBoard();
+  document.getElementById('opp-status-text').textContent = 'Rival started solving...';
+
+  function stepOpponent() {
+    if (oppMoveQueue.length === 0) {
+      oppSolved = true;
+      document.getElementById('opp-status-text').textContent = '🏆 Rival finished the puzzle!';
+      return;
+    }
+
+    const [r, c] = oppMoveQueue.shift();
+    const val = solution[r][c];
+    oppGridValues[r][c] = val;
+    oppTargetHeights[r][c] = val * 1.45;
+    oppLastEdited = { r, c };
+
+    renderOpponentMiniBoard();
+    document.getElementById('opp-status-text').textContent = `Rival placed ${val} at Row ${r + 1}, Col ${c + 1}`;
+
+    const nextDelay = 1600 + Math.random() * 1800;
+    oppTimer = setTimeout(stepOpponent, nextDelay);
+  }
+
+  oppTimer = setTimeout(stepOpponent, 2000);
+}
+
+// ==========================================
+// 3. DUAL-PLATFORM 3D RENDERER (PLAYER + OPPONENT)
+// ==========================================
+const container = document.getElementById('canvas-container');
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+container.appendChild(canvas);
+
+function resizeCanvas() {
+  const rect = container.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.floor(rect.width));
+  canvas.height = Math.max(1, Math.floor(rect.height));
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+const playerColors = [
+  { top: '#475569', left: '#334155', right: '#1e293b', glow: '#38bdf8' },
+  { top: '#38bdf8', left: '#0284c7', right: '#0369a1', glow: '#7dd3fc' },
+  { top: '#60a5fa', left: '#2563eb', right: '#1d4ed8', glow: '#93c5fd' },
+  { top: '#818cf8', left: '#4f46e5', right: '#3730a3', glow: '#a5b4fc' },
+  { top: '#fbbf24', left: '#d97706', right: '#b45309', glow: '#fde68a' }
+];
+
+const opponentColors = [
+  { top: '#475569', left: '#334155', right: '#1e293b', glow: '#fb7185' },
+  { top: '#fb7185', left: '#e11d48', right: '#be123c', glow: '#fda4af' },
+  { top: '#f43f5e', left: '#be123c', right: '#9f1239', glow: '#fecdd3' },
+  { top: '#ec4899', left: '#db2777', right: '#be185d', glow: '#f9a8d4' },
+  { top: '#fb923c', left: '#ea580c', right: '#c2410c', glow: '#fed7aa' }
+];
+
+let yaw = 0.0;
+let pitch = 0.62;
+let camRadius = 23.5;
+let targetCamLook = { x: 0, y: 1.5, z: 0 };
+const camLook = { x: 0, y: 1.5, z: 0 };
+
+function focusCamera(mode) {
+  if (mode === 'both') {
+    targetCamLook = { x: 0, y: 1.5, z: 0 };
+    camRadius = 23.5;
+    yaw = 0.0;
+    pitch = 0.62;
+  } else if (mode === 'player') {
+    targetCamLook = { x: -6.2, y: 1.6, z: 0 };
+    camRadius = 15.5;
+    yaw = 0.55;
+    pitch = 0.66;
+  } else if (mode === 'opponent') {
+    targetCamLook = { x: 6.2, y: 1.6, z: 0 };
+    camRadius = 15.5;
+    yaw = -0.55;
+    pitch = 0.66;
+  }
+}
+
+let isDragging = false;
+let prevX = 0;
+let prevY = 0;
+
+container.addEventListener('pointerdown', (e) => {
+  if (e.target.tagName === 'BUTTON') return;
+  isDragging = true;
+  prevX = e.clientX;
+  prevY = e.clientY;
+  container.setPointerCapture(e.pointerId);
+});
+
+container.addEventListener('pointermove', (e) => {
+  if (!isDragging) return;
+  const dx = e.clientX - prevX;
+  const dy = e.clientY - prevY;
+  prevX = e.clientX;
+  prevY = e.clientY;
+
+  yaw -= dx * 0.008;
+  pitch = Math.max(0.18, Math.min(1.42, pitch + dy * 0.008));
+});
+
+container.addEventListener('pointerup', (e) => {
+  isDragging = false;
+  if (container.hasPointerCapture(e.pointerId)) {
+    container.releasePointerCapture(e.pointerId);
+  }
+});
+
+function getCameraPos() {
+  const horizDist = camRadius * Math.cos(pitch);
+  return {
+    x: camLook.x + horizDist * Math.sin(yaw),
+    y: camLook.y + camRadius * Math.sin(pitch),
+    z: camLook.z + horizDist * Math.cos(yaw)
+  };
+}
+
+function project3D(p, cam, target, fov, w, h) {
+  let fx = target.x - cam.x, fy = target.y - cam.y, fz = target.z - cam.z;
+  let fl = Math.hypot(fx, fy, fz) || 1;
+  fx /= fl; fy /= fl; fz /= fl;
+
+  let rx = -fz, ry = 0, rz = fx;
+  let rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl; rz /= rl;
+
+  let ux = ry * fz - rz * fy;
+  let uy = rz * fx - rx * fz;
+  let uz = rx * fy - ry * fx;
+
+  let dx = p.x - cam.x, dy = p.y - cam.y, dz = p.z - cam.z;
+  let cx = dx * rx + dy * ry + dz * rz;
+  let cy = dx * ux + dy * uy + dz * uz;
+  let cz = dx * fx + dy * fy + dz * fz;
+
+  if (cz <= 0.1) return null;
+  let scale = fov / cz;
+  return {
+    x: w * 0.5 + cx * scale,
+    y: h * 0.5 - cy * scale,
+    z: cz
+  };
+}
+
+function drawPolygon(pts, fill, stroke) {
+  if (pts.some(p => p === null)) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke(); }
+}
+
+function drawPlatform(offsetX, borderColor, labelText, camPos, fov, w, h) {
+  const pSize = 4.9;
+  const baseCorners = [
+    { x: offsetX - pSize, y: 0, z: -pSize },
+    { x: offsetX + pSize, y: 0, z: -pSize },
+    { x: offsetX + pSize, y: 0, z: pSize },
+    { x: offsetX - pSize, y: 0, z: pSize }
+  ].map(p => project3D(p, camPos, camLook, fov, w, h));
+  drawPolygon(baseCorners, '#162032', borderColor);
+
+  for (let i = -2; i <= 2; i++) {
+    const pos = i * 2.0;
+    const a1 = project3D({ x: offsetX + pos, y: 0.01, z: -4.0 }, camPos, camLook, fov, w, h);
+    const a2 = project3D({ x: offsetX + pos, y: 0.01, z: 4.0 }, camPos, camLook, fov, w, h);
+    const b1 = project3D({ x: offsetX - 4.0, y: 0.01, z: pos }, camPos, camLook, fov, w, h);
+    const b2 = project3D({ x: offsetX + 4.0, y: 0.01, z: pos }, camPos, camLook, fov, w, h);
+    if (a1 && a2) { ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.strokeStyle = '#334155'; ctx.stroke(); }
+    if (b1 && b2) { ctx.beginPath(); ctx.moveTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.strokeStyle = '#334155'; ctx.stroke(); }
+  }
+
+  const titlePos = project3D({ x: offsetX, y: 0.2, z: 5.5 }, camPos, camLook, fov, w, h);
+  if (titlePos && titlePos.z > 0.5) {
+    ctx.fillStyle = borderColor;
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(labelText, titlePos.x, titlePos.y);
+  }
+}
+
+function render3DScene() {
+  const w = canvas.width, h = canvas.height;
+  const fov = Math.min(w, h) * 0.88;
+
+  camLook.x += (targetCamLook.x - camLook.x) * 0.12;
+  camLook.y += (targetCamLook.y - camLook.y) * 0.12;
+  camLook.z += (targetCamLook.z - camLook.z) * 0.12;
+
+  const camPos = getCameraPos();
+
+  const bgGrad = ctx.createRadialGradient(w/2, h/2, 40, w/2, h/2, Math.max(w, h)*0.75);
+  bgGrad.addColorStop(0, '#131c31');
+  bgGrad.addColorStop(1, '#070b14');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  const PLAYER_OFFSET_X = -6.2;
+  const OPP_OFFSET_X = 6.2;
+
+  const playerBanner = isBroadcastingToOpponent ? 'YOU (SPECTATED)' : 'YOU (HIDDEN)';
+  drawPlatform(PLAYER_OFFSET_X, '#38bdf8', playerBanner, camPos, fov, w, h);
+  drawPlatform(OPP_OFFSET_X, '#f43f5e', 'OPPONENT LIVE', camPos, fov, w, h);
+
+  const allTowers = [];
+
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      // Player Tower
+      displayHeights[r][c] += (targetHeights[r][c] - displayHeights[r][c]) * 0.16;
+      const pVal = gridValues[r][c];
+      const pCx = PLAYER_OFFSET_X + (c - 1.5) * 2.0;
+      const pCz = (r - 1.5) * 2.0;
+      allTowers.push({
+        owner: 'player',
+        r, c, val: pVal,
+        height: displayHeights[r][c],
+        cx: pCx, cz: pCz,
+        dist: Math.hypot(pCx - camPos.x, pCz - camPos.z),
+        isLast: (r === lastEdited.r && c === lastEdited.c && pVal > 0),
+        palette: playerColors[pVal]
+      });
+
+      // Opponent Tower
+      oppDisplayHeights[r][c] += (oppTargetHeights[r][c] - oppDisplayHeights[r][c]) * 0.16;
+      const oVal = oppGridValues[r][c];
+      const oCx = OPP_OFFSET_X + (c - 1.5) * 2.0;
+      const oCz = (r - 1.5) * 2.0;
+      allTowers.push({
+        owner: 'opponent',
+        r, c, val: oVal,
+        height: oppDisplayHeights[r][c],
+        cx: oCx, cz: oCz,
+        dist: Math.hypot(oCx - camPos.x, oCz - camPos.z),
+        isLast: (r === oppLastEdited.r && c === oppLastEdited.c && oVal > 0),
+        palette: opponentColors[oVal]
+      });
+    }
+  }
+
+  allTowers.sort((a, b) => b.dist - a.dist);
+
+  for (const t of allTowers) {
+    const height = t.height;
+    const hw = 0.74;
+    const pal = t.palette;
+
+    const v = [
+      { x: t.cx - hw, y: 0, z: t.cz - hw },
+      { x: t.cx + hw, y: 0, z: t.cz - hw },
+      { x: t.cx + hw, y: 0, z: t.cz + hw },
+      { x: t.cx - hw, y: 0, z: t.cz + hw },
+      { x: t.cx - hw, y: height, z: t.cz - hw },
+      { x: t.cx + hw, y: height, z: t.cz - hw },
+      { x: t.cx + hw, y: height, z: t.cz + hw },
+      { x: t.cx - hw, y: height, z: t.cz + hw }
+    ];
+    const pv = v.map(pt => project3D(pt, camPos, camLook, fov, w, h));
+
+    const faces = [
+      { idx: [0, 1, 5, 4], color: pal.left, center: { x: t.cx, y: height/2, z: t.cz - hw } },
+      { idx: [1, 2, 6, 5], color: pal.right, center: { x: t.cx + hw, y: height/2, z: t.cz } },
+      { idx: [2, 3, 7, 6], color: pal.left, center: { x: t.cx, y: height/2, z: t.cz + hw } },
+      { idx: [3, 0, 4, 7], color: pal.right, center: { x: t.cx - hw, y: height/2, z: t.cz } },
+      { idx: [4, 5, 6, 7], color: pal.top, center: { x: t.cx, y: height, z: t.cz } }
+    ];
+
+    faces.sort((a, b) => {
+      const da = Math.hypot(a.center.x - camPos.x, a.center.y - camPos.y, a.center.z - camPos.z);
+      const db = Math.hypot(b.center.x - camPos.x, b.center.y - camPos.y, b.center.z - camPos.z);
+      return db - da;
+    });
+
+    const strokeCol = t.isLast ? '#ffffff' : pal.glow;
+    faces.forEach(f => {
+      drawPolygon(f.idx.map(i => pv[i]), f.color, strokeCol);
+    });
+
+    if (t.val > 0) {
+      for (let lvl = 1; lvl < t.val; lvl++) {
+        const ly = (lvl / t.val) * height;
+        const ring = [
+          { x: t.cx - hw, y: ly, z: t.cz - hw },
+          { x: t.cx + hw, y: ly, z: t.cz - hw },
+          { x: t.cx + hw, y: ly, z: t.cz + hw },
+          { x: t.cx - hw, y: ly, z: t.cz + hw }
+        ].map(pt => project3D(pt, camPos, camLook, fov, w, h));
+        drawPolygon(ring, null, 'rgba(255,255,255,0.28)');
+      }
+
+      const roofLabel = project3D({ x: t.cx, y: height + 0.15, z: t.cz }, camPos, camLook, fov, w, h);
+      if (roofLabel && roofLabel.z > 0.6) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t.val, roofLabel.x, roofLabel.y);
+      }
+    }
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  render3DScene();
+}
+requestAnimationFrame(animate);
+
+// ==========================================
+// 4. RENDER 2D BOARD & PUZZLE VALIDATION
+// ==========================================
+function renderBoard() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+
+  const cageMap = Array.from({ length: SIZE }, () => Array(SIZE).fill(-1));
+  const labelMap = {};
+  cages.forEach((cage, idx) => {
+    cage.cells.forEach(([r, c]) => cageMap[r][c] = idx);
+    const [lr, lc] = cage.cells[0];
+    labelMap[`${lr},${lc}`] = cage.label;
+  });
+
+  for (let row = 0; row < SIZE + 2; row++) {
+    for (let col = 0; col < SIZE + 2; col++) {
+      const div = document.createElement('div');
+
+      if ((row === 0 || row === SIZE + 1) && (col === 0 || col === SIZE + 1)) {
+        board.appendChild(div);
+        continue;
+      }
+
+      if (row === 0) {
+        div.className = 'clue-tower';
+        div.textContent = towerClues.top[col - 1];
+        board.appendChild(div);
+        continue;
+      }
+      if (row === SIZE + 1) {
+        div.className = 'clue-tower';
+        div.textContent = towerClues.bottom[col - 1];
+        board.appendChild(div);
+        continue;
+      }
+      if (col === 0) {
+        div.className = 'clue-tower';
+        div.textContent = towerClues.left[row - 1];
+        board.appendChild(div);
+        continue;
+      }
+      if (col === SIZE + 1) {
+        div.className = 'clue-tower';
+        div.textContent = towerClues.right[row - 1];
+        board.appendChild(div);
+        continue;
+      }
+
+      const r = row - 1;
+      const c = col - 1;
+      const cIdx = cageMap[r][c];
+      div.className = 'cell';
+      if (r === 0 || cageMap[r - 1][c] !== cIdx) div.classList.add('cage-top');
+      if (r === SIZE - 1 || cageMap[r + 1][c] !== cIdx) div.classList.add('cage-bottom');
+      if (c === 0 || cageMap[r][c - 1] !== cIdx) div.classList.add('cage-left');
+      if (c === SIZE - 1 || cageMap[r][c + 1] !== cIdx) div.classList.add('cage-right');
+
+      if (labelMap[`${r},${c}`]) {
+        const lbl = document.createElement('span');
+        lbl.className = 'cage-label';
+        lbl.textContent = labelMap[`${r},${c}`];
+        div.appendChild(lbl);
+      }
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 1;
+      input.inputMode = 'numeric';
+      input.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value, 10);
+        if (val >= 1 && val <= 4) {
+          gridValues[r][c] = val;
+          targetHeights[r][c] = val * 1.45;
+          lastEdited = { r, c };
+          broadcastPlayerMove(r, c, val);
+        } else {
+          e.target.value = '';
+          gridValues[r][c] = 0;
+          targetHeights[r][c] = 0.25;
+          broadcastPlayerMove(r, c, 0);
+        }
+      });
+
+      div.appendChild(input);
+      board.appendChild(div);
+    }
+  }
+}
+
+function checkPuzzle() {
+  const status = document.getElementById('status');
+
+  for (let i = 0; i < SIZE; i++) {
+    const rowSet = new Set(), colSet = new Set();
+    for (let j = 0; j < SIZE; j++) {
+      if (gridValues[i][j] === 0) {
+        status.style.color = 'var(--error)';
+        status.textContent = 'Fill all boxes with numbers 1–4 first!';
+        return;
+      }
+      rowSet.add(gridValues[i][j]);
+      colSet.add(gridValues[j][i]);
+    }
+    if (rowSet.size !== SIZE || colSet.size !== SIZE) {
+      status.style.color = 'var(--error)';
+      status.textContent = 'Duplicate numbers found in a row or column.';
+      return;
+    }
+  }
+
+  const currentClues = computeTowerClues(gridValues);
+  for (let dir of ['top', 'bottom', 'left', 'right']) {
+    for (let i = 0; i < SIZE; i++) {
+      if (currentClues[dir][i] !== towerClues[dir][i]) {
+        status.style.color = 'var(--error)';
+        status.textContent = `Skyscraper visibility mismatch on the ${dir} edge!`;
+        return;
+      }
+    }
+  }
+
+  for (let cage of cages) {
+    const vals = cage.cells.map(([r, c]) => gridValues[r][c]);
+    let ok = false;
+    if (cage.op === '=') ok = vals[0] === cage.target;
+    if (cage.op === '+') ok = vals[0] + vals[1] === cage.target;
+    if (cage.op === '-') ok = Math.abs(vals[0] - vals[1]) === cage.target;
+    if (cage.op === '×') ok = vals[0] * vals[1] === cage.target;
+    if (cage.op === '÷') ok = Math.max(...vals) / Math.min(...vals) === cage.target;
+    if (!ok) {
+      status.style.color = 'var(--error)';
+      status.textContent = `Math cage "${cage.label}" is not satisfied!`;
+      return;
+    }
+  }
+
+  status.style.color = 'var(--success)';
+  status.textContent = oppSolved
+    ? 'Solved! You finished second, right behind your rival!'
+    : '🏆 Victory! You solved the puzzle before your opponent!';
+}
+
+function newPuzzle() {
+  solution = generateLatinSquare();
+  towerClues = computeTowerClues(solution);
+  cages = generateCages(solution);
+  gridValues = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+  targetHeights = Array.from({ length: SIZE }, () => Array(SIZE).fill(0.25));
+  lastEdited = { r: -1, c: -1 };
+  document.getElementById('status').textContent = '';
+  renderBoard();
+  startOpponentSimulation();
+}
+
+newPuzzle();
+</script>
+</body>
+</html>
