@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Keen + Towers Hybrid Puzzle</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --board-bg: #ffffff;
+    --primary: #2563eb;
+    --border-thick: 3px solid #1e293b;
+    --border-thin: 1px dashed #cbd5e1;
+    --error: #fee2e2;
+    --success: #dcfce7;
+  }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: #0f172a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2rem 1rem;
+    margin: 0;
+  }
+  h1 { margin: 0 0 0.5rem; font-size: 1.75rem; }
+  p.subtitle { margin: 0 0 1.5rem; color: #475569; font-size: 0.95rem; text-align: center; max-width: 460px; }
+  
+  .board-container {
+    display: grid;
+    grid-template-columns: 40px repeat(4, 68px) 40px;
+    grid-template-rows: 40px repeat(4, 68px) 40px;
+    gap: 2px;
+    background: transparent;
+    user-select: none;
+  }
+
+  .clue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: #334155;
+    background: #e2e8f0;
+    border-radius: 6px;
+  }
+  .corner { background: transparent; }
+
+  .cell {
+    position: relative;
+    background: var(--board-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border-top: var(--border-thin);
+    border-left: var(--border-thin);
+    border-right: var(--border-thin);
+    border-bottom: var(--border-thin);
+  }
+
+  /* Outer Board Borders */
+  .cell[data-r="0"] { border-top: var(--border-thick); }
+  .cell[data-r="3"] { border-bottom: var(--border-thick); }
+  .cell[data-c="0"] { border-left: var(--border-thick); }
+  .cell[data-c="3"] { border-right: var(--border-thick); }
+
+  /* Cage Borders */
+  .b-top { border-top: var(--border-thick) !important; }
+  .b-bottom { border-bottom: var(--border-thick) !important; }
+  .b-left { border-left: var(--border-thick) !important; }
+  .b-right { border-right: var(--border-thick) !important; }
+
+  .cage-label {
+    position: absolute;
+    top: 3px;
+    left: 5px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #0f172a;
+    pointer-events: none;
+  }
+
+  input {
+    width: 100%;
+    height: 100%;
+    border: none;
+    background: transparent;
+    text-align: center;
+    font-size: 1.6rem;
+    font-weight: 600;
+    color: var(--primary);
+    outline: none;
+    padding-top: 8px;
+    box-sizing: border-box;
+  }
+  input:focus { background: #eff6ff; }
+  .cell.error { background: var(--error); }
+  .cell.solved { background: var(--success); }
+
+  .controls {
+    margin-top: 1.5rem;
+    display: flex;
+    gap: 0.75rem;
+  }
+  button {
+    padding: 0.6rem 1.2rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    background: var(--primary);
+    color: white;
+    transition: opacity 0.15s;
+  }
+  button.secondary { background: #64748b; }
+  button:hover { opacity: 0.9; }
+  
+  #status {
+    margin-top: 1rem;
+    font-weight: 600;
+    min-height: 1.5rem;
+  }
+</style>
+</head>
+<body>
+
+<h1>Keen + Towers</h1>
+<p class="subtitle">Fill 1–4 in every row & column. Satisfy the math cages inside and the skyscraper visibility clues outside.</p>
+
+<div class="board-container" id="board"></div>
+
+<div class="controls">
+  <button onclick="checkSolution()">Check Puzzle</button>
+  <button class="secondary" onclick="newGame()">New Puzzle</button>
+</div>
+<div id="status"></div>
+
+<script>
+const SIZE = 4;
+let solution = [];
+let cages = [];
+
+// 1. Generate a valid 4x4 Latin Square
+function generateLatinSquare() {
+  const base = [
+    [1, 2, 3, 4],
+    [2, 1, 4, 3],
+    [3, 4, 1, 2],
+    [4, 3, 2, 1]
+  ];
+  const perm = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+  const rowOrder = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+  const colOrder = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+
+  return rowOrder.map(r => colOrder.map(c => perm[base[r][c] - 1]));
+}
+
+// 2. Calculate Skyscraper Visibility Clues
+function countVisible(arr) {
+  let max = 0, count = 0;
+  for (let h of arr) {
+    if (h > max) { max = h; count++; }
+  }
+  return count;
+}
+
+function getTowerClues(grid) {
+  const top = [], bottom = [], left = [], right = [];
+  for (let i = 0; i < SIZE; i++) {
+    const col = grid.map(row => row[i]);
+    const row = grid[i];
+    top.push(countVisible(col));
+    bottom.push(countVisible([...col].reverse()));
+    left.push(countVisible(row));
+    right.push(countVisible([...row].reverse()));
+  }
+  return { top, bottom, left, right };
+}
+
+// 3. Partition Grid into Random Polyomino Cages & Assign Math Ops
+function generateCages(grid) {
+  const visited = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+  const newCages = [];
+  const dirs = [[1,0], [-1,0], [0,1], [0,-1]];
+
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (visited[r][c]) continue;
+      
+      const cells = [[r, c]];
+      visited[r][c] = true;
+      const targetSize = Math.random() < 0.25 ? 1 : (Math.random() < 0.7 ? 2 : 3);
+
+      while (cells.length < targetSize) {
+        const [cr, cc] = cells[Math.floor(Math.random() * cells.length)];
+        const neighbors = dirs
+          .map(([dr, dc]) => [cr + dr, cc + dc])
+          .filter(([nr, nc]) => nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && !visited[nr][nc]);
+        
+        if (neighbors.length === 0) break;
+        const [nr, nc] = neighbors[Math.floor(Math.random() * neighbors.length)];
+        visited[nr][nc] = true;
+        cells.push([nr, nc]);
+      }
+
+      const vals = cells.map(([cr, cc]) => grid[cr][cc]).sort((a, b) => b - a);
+      let label = "";
+      if (cells.length === 1) {
+        label = `${vals[0]}`;
+      } else if (cells.length === 2) {
+        const [a, b] = vals;
+        const ops = ['+', '×'];
+        if (a !== b) ops.push('-');
+        if (a % b === 0) ops.push('÷');
+        const op = ops[Math.floor(Math.random() * ops.length)];
+        
+        if (op === '+') label = `${a + b}+`;
+        if (op === '×') label = `${a * b}×`;
+        if (op === '-') label = `${a - b}-`;
+        if (op === '÷') label = `${a / b}÷`;
+      } else {
+        const op = Math.random() < 0.5 ? '+' : '×';
+        if (op === '+') label = `${vals.reduce((s, v) => s + v, 0)}+`;
+        if (op === '×') label = `${vals.reduce((p, v) => p * v, 1)}×`;
+      }
+
+      cells.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      newCages.push({ cells, label });
+    }
+  }
+  return newCages;
+}
+
+// 4. Render the Board
+function renderBoard(clues) {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+
+  const cageMap = Array.from({ length: SIZE }, () => Array(SIZE).fill(-1));
+  cages.forEach((cage, idx) => {
+    cage.cells.forEach(([r, c]) => cageMap[r][c] = idx);
+  });
+
+  for (let r = -1; r <= SIZE; r++) {
+    for (let c = -1; c <= SIZE; c++) {
+      if ((r === -1 || r === SIZE) && (c === -1 || c === SIZE)) {
+        const div = document.createElement('div');
+        div.className = 'corner';
+        board.appendChild(div);
+        continue;
+      }
+      if (r === -1 || r === SIZE) {
+        const div = document.createElement('div');
+        div.className = 'clue';
+        div.textContent = r === -1 ? clues.top[c] : clues.bottom[c];
+        board.appendChild(div);
+        continue;
+      }
+      if (c === -1 || c === SIZE) {
+        const div = document.createElement('div');
+        div.className = 'clue';
+        div.textContent = c === -1 ? clues.left[r] : clues.right[r];
+        board.appendChild(div);
+        continue;
+      }
+
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+
+      const currentCage = cageMap[r][c];
+      if (r > 0 && cageMap[r - 1][c] !== currentCage) cell.classList.add('b-top');
+      if (r < SIZE - 1 && cageMap[r + 1][c] !== currentCage) cell.classList.add('b-bottom');
+      if (c > 0 && cageMap[r][c - 1] !== currentCage) cell.classList.add('b-left');
+      if (c < SIZE - 1 && cageMap[r][c + 1] !== currentCage) cell.classList.add('b-right');
+
+      const cageObj = cages[currentCage];
+      if (cageObj.cells[0][0] === r && cageObj.cells[0][1] === c) {
+        const lbl = document.createElement('span');
+        lbl.className = 'cage-label';
+        lbl.textContent = cageObj.label;
+        cell.appendChild(lbl);
+      }
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 1;
+      input.dataset.r = r;
+      input.dataset.c = c;
+      input.addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/[^1-4]/g, '');
+        cell.classList.remove('error', 'solved');
+        document.getElementById('status').textContent = '';
+      });
+
+      cell.appendChild(input);
+      board.appendChild(cell);
+    }
+  }
+}
+
+// 5. Check User Solution
+function checkSolution() {
+  const inputs = document.querySelectorAll('.cell input');
+  const userGrid = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+  let complete = true;
+
+  inputs.forEach(inp => {
+    const r = +inp.dataset.r, c = +inp.dataset.c;
+    const val = parseInt(inp.value, 10);
+    if (!val) complete = false;
+    userGrid[r][c] = val || 0;
+  });
+
+  if (!complete) {
+    setStatus('Fill in all cells first!', '#d97706');
+    return;
+  }
+
+  let allValid = true;
+  inputs.forEach(inp => {
+    const r = +inp.dataset.r, c = +inp.dataset.c;
+    const cell = inp.parentElement;
+    if (userGrid[r][c] !== solution[r][c]) {
+      cell.classList.add('error');
+      allValid = false;
+    } else {
+      cell.classList.add('solved');
+    }
+  });
+
+  if (allValid) {
+    setStatus('🎉 Solved! All Keen cages and Tower clues match.', '#16a34a');
+  } else {
+    setStatus('Some numbers do not match the rules. Highlighted in red.', '#dc2626');
+  }
+}
+
+function setStatus(msg, color) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.style.color = color;
+}
+
+function newGame() {
+  document.getElementById('status').textContent = '';
+  solution = generateLatinSquare();
+  const clues = getTowerClues(solution);
+  cages = generateCages(solution);
+  renderBoard(clues);
+}
+
+newGame();
+</script>
+</body>
+</html>
