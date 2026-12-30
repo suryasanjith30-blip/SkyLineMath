@@ -1,0 +1,851 @@
+BRANCH-AND-BOUND ALGORITHM — EXPLANATION USING THE KEEN + TOWERS JAVA CODE
+
+1. WHAT IS BRANCH-AND-BOUND?
+
+Branch-and-Bound is a problem-solving technique. It explores possible
+choices, but tries to reject impossible choices as early as possible.
+
+It has two important ideas:
+
+BRANCH: Make a choice and explore what happens if that choice is
+selected.
+
+BOUND: Check whether the current partial solution can still possibly
+become a valid complete solution. If it cannot, stop exploring that
+path.
+
+Simple analogy: Imagine solving a maze while carrying a map that tells
+you which roads are blocked. Instead of walking all the way to a dead
+end, you check the road conditions early. If a road cannot possibly
+reach the destination, you stop exploring it and try another route.
+
+In your Keen + Towers game: Branch = choose a value for an empty cell.
+Bound = use row/column, cage and tower rules to detect impossibility.
+Prune = discard a branch that cannot produce a valid solution.
+
+2. HOW IS IT DIFFERENT FROM YOUR BACKTRACKING SOLVER?
+
+BACKTRACKING: - Visits cells in a fixed row-major order. - For each
+empty cell, tries values from 1 to n. - Checks whether the choice is
+locally consistent. - If a later choice fails, removes the earlier
+choice.
+
+BRANCH-AND-BOUND: - First reduces the possible values of cells using
+propagation. - Chooses the most constrained empty cell using MRV. -
+Tries only values remaining in that cell’s domain. - Uses cage and tower
+bounds to reject impossible partial boards. - Creates separate
+board/domain copies for branches.
+
+Both algorithms can explore alternatives and undo failed decisions. The
+key difference is that this Branch-and-Bound solver uses domains,
+propagation and MRV to guide its search.
+
+3. THE TWO MAIN DATA STRUCTURES: board AND domains
+
+Your code creates:
+
+    int[][] board = new int[n][n];
+    int[][] domains = new int[n][n];
+
+BOARD: Stores the current value assigned to each cell. 0 means the cell
+is empty.
+
+DOMAINS: Stores which values are still possible for each cell. A domain
+is represented using a bitmask.
+
+Example for a 4 x 4 puzzle:
+
+    board:
+
+       c0 c1 c2 c3
+    r0  1  0  0  4
+    r1  0  0  3  0
+    r2  0  2  0  0
+    r3  3  0  0  0
+
+The board tells us what has already been placed.
+
+The domains tell us what values each empty cell is still allowed to
+take.
+
+For example, a cell’s domain might be:
+
+    {2, 4}
+
+That means the solver has not selected a value yet, but only 2 or 4 are
+currently possible.
+
+Important: board[r][c] == 0 means unassigned. domains[r][c] tells us the
+remaining candidates. A domain is not another puzzle grid containing
+final answers.
+
+4. WHAT IS fullMask?
+
+Your code:
+
+    int fullMask = ((1 << n) - 1) << 1;
+
+For n = 4, this creates bits for values 1, 2, 3 and 4.
+
+Conceptually:
+
+    Value:       4  3  2  1  0
+    Bit:         16 8  4  2  1
+    Full mask:    1 1  1  1  0
+
+The bit for value 0 is unused.
+
+The code initializes each cell:
+
+    if (given > 0) {
+        board[r][c] = given;
+        domains[r][c] = 1 << given;
+    } else {
+        domains[r][c] = fullMask;
+    }
+
+If the cell already has a given value, its domain contains only that
+value.
+
+If it is empty, its initial domain contains every value from 1 to n.
+Propagation will remove values that cannot work.
+
+5. WHAT IS A DOMAIN?
+
+A domain is the set of candidate values that a cell may still contain.
+
+Example:
+
+    Cell [1][2]
+
+    Initial domain:
+        {1, 2, 3, 4}
+
+    Row already contains 3:
+        Remove 3
+
+    Column already contains 1:
+        Remove 1
+
+    Remaining domain:
+        {2, 4}
+
+The domain gets smaller as the solver learns more about the puzzle.
+
+This is called domain reduction or domain narrowing.
+
+6. WHAT DOES solve() DO?
+
+The solve() method performs the initial setup.
+
+Its main steps:
+
+    1. Read grid size n.
+    2. Create an empty working board.
+    3. Create a domains grid.
+    4. Map each cage to its cells in cageByCell.
+    5. Copy given values into board.
+    6. Give fixed cells a one-value domain.
+    7. Give empty cells the full domain.
+    8. Create metrics and a list of placement steps.
+    9. Call propagateAndSearch().
+
+The important call is:
+
+    boolean ok = propagateAndSearch(
+        config, cageByCell, board, domains, steps, metrics
+    );
+
+This begins the actual solving process.
+
+The solver works on its own board and domains arrays, not directly on
+the player’s visible grid.
+
+7. WHAT IS PROPAGATION?
+
+Propagation means repeatedly applying puzzle rules to reduce domains and
+discover forced values.
+
+Your method:
+
+    propagateBounds(...)
+
+It uses a loop:
+
+    boolean changed = true;
+
+    while (changed) {
+        changed = false;
+        ...
+    }
+
+Why repeat?
+
+Because one deduction can cause another deduction.
+
+Example:
+
+    Cell A can be {1, 2}
+    Cell B can be {1, 2, 3}
+
+Suppose another rule forces A = 1.
+
+Now the solver can remove 1 from other cells in A’s row and column. That
+may force another cell to a single value.
+
+So the solver repeats its checks until no more domains change.
+
+This is called reaching a propagation fixed point.
+
+8. ROW AND COLUMN UNIQUENESS ELIMINATION
+
+The first part of propagateBounds() checks every assigned cell.
+
+For a cell containing value v:
+
+    int bit = 1 << board[r][c];
+
+The solver visits other cells in the same row and column and removes
+that value from their domains.
+
+For example:
+
+    Row:
+       1 | {1,2} | {2,3} | {3,4}
+
+Because the first cell contains 1, remove 1 from the other domains:
+
+       1 | {2}   | {2,3} | {3,4}
+
+The code also checks for duplicate assigned values:
+
+    if (board[r][k] == board[r][c]) return false;
+
+If two assigned cells in the same row or column contain the same value,
+the current branch is invalid.
+
+The solver returns false immediately.
+
+9. WHAT IS A NAKED SINGLE?
+
+Your code:
+
+    else if (Integer.bitCount(domains[r][c]) == 1) {
+        int val = Integer.numberOfTrailingZeros(domains[r][c]);
+        board[r][c] = val;
+        changed = true;
+    }
+
+A naked single is a cell with exactly one possible value remaining.
+
+Example:
+
+    Before:
+        Cell [2][1] domain = {3}
+
+There is only one possible choice.
+
+Therefore:
+
+    board[2][1] = 3;
+
+The solver does not need to branch on this cell. It can assign 3
+automatically.
+
+This is a forced move.
+
+10. WHAT DOES applyCageBounds() DO?
+
+This method applies arithmetic cage constraints.
+
+It first separates cage cells into:
+
+    assigned:
+        Cells that already have values.
+
+    empty:
+        Cells that are still unassigned.
+
+It also calculates:
+
+    assignedSum
+    assignedProd
+    assignedVals
+
+Then it checks the cage operation.
+
+A. ADD CAGE
+
+Suppose:
+
+    Target = 10
+    Cage has 3 cells
+    One assigned value = 2
+    Two cells are empty
+
+The remaining two values must add up to:
+
+    10 - 2 = 8
+
+For a 4 x 4 grid, each empty value must be between 1 and 4.
+
+The method calculates:
+
+    minBound = assignedSum + remCount
+    maxBound = assignedSum + remCount * n
+
+Here:
+
+    minBound = 2 + 2 = 4
+    maxBound = 2 + 8 = 10
+
+Since target 10 is within these bounds, the cage is still possible.
+
+It then checks each candidate value to see whether the remaining cells
+could still reach the target.
+
+B. MUL CAGE
+
+Suppose:
+
+    Target = 24
+    One assigned value = 2
+
+The remaining product must be:
+
+    24 / 2 = 12
+
+If the assigned product does not divide the target exactly:
+
+    target % assignedProd != 0
+
+the branch is impossible and is rejected.
+
+The method also removes candidate values that cannot divide the
+remaining target.
+
+C. SUB CAGE
+
+For a two-cell subtraction cage, suppose:
+
+    Target = 2
+    Assigned value = 4
+
+The other cell must be:
+
+    2 or 6
+
+because:
+
+    abs(4 - 2) = 2
+    abs(4 - 6) = 2
+
+The method keeps only candidates that satisfy the difference.
+
+D. DIV CAGE
+
+For a two-cell division cage, suppose:
+
+    Target = 2
+    Assigned value = 4
+
+The other value must make the larger number divided by the smaller
+number equal 2, with no remainder.
+
+For example:
+
+    4 / 2 = 2
+    6 / 3 = 2
+
+The method removes candidates that do not satisfy this rule.
+
+E. NONE CAGE
+
+If one cell remains empty, the method forces that cell to the target,
+provided the target is still in its domain.
+
+F. COMPLETE CAGE
+
+If every cell in a cage has a value, the method checks the exact result.
+
+If the completed cage does not match its target, it returns -1.
+
+11. WHAT DO -1, 0 AND 1 MEAN?
+
+applyCageBounds() returns an integer:
+
+    -1 = impossible cage; prune this branch.
+     0 = no domain changes.
+     1 = one or more domains were narrowed.
+
+The caller handles these results:
+
+    if (res < 0) return false;
+    if (res > 0) changed = true;
+
+If a cage narrows a domain, propagation repeats because the new
+information may cause more deductions.
+
+12. WHAT DOES checkTowerBounds() DO?
+
+In Towers, the number in a cell represents a building’s height.
+
+A tower clue tells how many buildings can be seen from one side.
+
+A taller building blocks shorter buildings behind it.
+
+Example:
+
+    Heights from left to right:
+
+        2, 1, 4, 3
+
+Looking from the left:
+
+    See 2
+    1 is blocked by 2
+    See 4 because 4 is taller than 2
+    3 is blocked by 4
+
+Visible towers = 2.
+
+Looking from the right:
+
+    See 3
+    4 is taller, so see 4
+    1 is blocked
+    2 is blocked
+
+Visible towers = 2.
+
+When a row or column is complete, the solver checks the exact visibility
+using countVisible() and countVisibleReversed().
+
+But this solver also checks incomplete lines using prefix bounds.
+
+13. WHAT IS A TOWER PREFIX BOUND?
+
+A prefix is the already assigned sequence from the direction being
+checked, until the first empty cell.
+
+Example, looking from the left:
+
+    [2, 4, 0, 0]
+
+The known prefix is:
+
+    2, 4
+
+Visible so far:
+
+    See 2
+    See 4
+
+So:
+
+    prefixVisible = 2
+    maxPrefix = 4
+    remainingSlots = 2
+
+Because the maximum possible height is 4, no future tower can be taller
+than the current maximum.
+
+Therefore, the final visible count cannot increase.
+
+The method calculates:
+
+    minPossible = prefixVisible + (maxPrefix < n ? 1 : 0)
+
+    maxPossible = prefixVisible
+                  + min(remainingSlots, n - maxPrefix)
+
+If the clue is outside this possible range, the branch is rejected.
+
+For example, with the line [2, 4, 0, 0]:
+
+    minPossible = 2
+    maxPossible = 2
+
+So a clue of 3 is impossible. The solver can prune this branch before
+completing the row.
+
+The same logic is applied from the opposite direction for the backward
+clue.
+
+14. IMPORTANT LIMITATION OF THE TOWER PREFIX CHECK
+
+The prefix bound is a feasibility bound, not a complete search of every
+possible ordering of the remaining heights.
+
+It reasons from the already assigned prefix and the number of remaining
+slots. It does not fully inspect every possible future arrangement.
+
+That makes it a fast early rejection test.
+
+The exact tower clue is still checked when the line is complete.
+
+15. WHAT IS MRV?
+
+MRV means Minimum Remaining Values.
+
+It chooses the unassigned cell that has the smallest number of remaining
+candidates.
+
+Your code:
+
+    int bestR = -1;
+    int bestC = -1;
+    int bestCount = Integer.MAX_VALUE;
+
+It scans the grid.
+
+For every empty cell:
+
+    int count = Integer.bitCount(domains[r][c]);
+
+This counts how many values remain in that cell’s domain.
+
+Then:
+
+    if (count < bestCount) {
+        bestCount = count;
+        bestR = r;
+        bestC = c;
+    }
+
+Example:
+
+    Cell       Domain       Candidate count
+    [0][0]     {1,2,3,4}          4
+    [0][1]     {2,4}              2
+    [1][0]     {1,3,4}            3
+    [2][2]     {3}               1
+
+MRV chooses [2][2], because it has only one candidate.
+
+If it has exactly one candidate, propagation should normally already
+have assigned it as a naked single. Otherwise MRV chooses the smallest
+remaining domain among the empty cells.
+
+Why is MRV useful?
+
+A cell with fewer choices is more constrained. Trying it early can
+reveal a contradiction sooner.
+
+This is different from the previous BacktrackingSolver, which visits
+cells in row-major order.
+
+16. WHAT HAPPENS IF A DOMAIN IS EMPTY?
+
+Your code:
+
+    if (count == 0) {
+        metrics.prunedBranches++;
+        return false;
+    }
+
+Suppose a cell’s domain becomes:
+
+    {}
+
+There are no possible values left.
+
+That means the current partial board cannot become a valid solution.
+
+The solver rejects this branch immediately.
+
+This is called pruning.
+
+17. HOW DOES BRANCHING HAPPEN?
+
+After propagation and MRV selection, the solver gets the selected cell’s
+domain:
+
+    int mask = domains[bestR][bestC];
+
+Then it tries each candidate value:
+
+    for (int v = 1; v <= n; v++) {
+        if ((mask & (1 << v)) == 0) continue;
+
+Only values present in the domain are tried.
+
+For each candidate:
+
+    1. Increase nodesExplored.
+    2. Copy the current board.
+    3. Copy the current domains.
+    4. Place the candidate in the copied board.
+    5. Make the copied cell's domain contain only that value.
+    6. Record the placement step.
+    7. Recursively propagate and search.
+
+This is the branching process.
+
+18. WHY DOES IT USE copyGrid()?
+
+Your code:
+
+    int[][] nextBoard = copyGrid(board);
+    int[][] nextDomains = copyGrid(domains);
+
+It creates separate copies for each candidate branch.
+
+Imagine the selected cell can be 2 or 4.
+
+    Branch A:
+        Try 2 using nextBoard A and nextDomains A.
+
+    Branch B:
+        Try 4 using nextBoard B and nextDomains B.
+
+The changes made in Branch A should not accidentally remain in Branch B.
+
+Copying gives each branch its own working state.
+
+This is different from your BacktrackingSolver, which uses place() and
+remove() to modify and undo values in one shared State object.
+
+19. HOW DOES RECURSION CONTINUE?
+
+After choosing a candidate, the method calls itself:
+
+    propagateAndSearch(
+        config, cageByCell, nextBoard, nextDomains, steps, metrics
+    )
+
+The next call:
+
+    1. Runs propagation again.
+    2. Checks cage and tower bounds.
+    3. Chooses another MRV cell.
+    4. Tries its remaining candidates.
+
+This continues until either:
+
+    SUCCESS:
+        Every cell is assigned and all checks pass.
+
+    FAILURE:
+        A contradiction is found and the branch returns false.
+
+20. HOW DOES THIS SOLVER UNDO A BRANCH?
+
+Your code:
+
+    steps.remove(steps.size() - 1);
+
+If a recursive branch fails, the last placement step is removed from the
+steps list.
+
+The board and domains do not need to be manually undone because each
+branch used its own copies.
+
+The parent call still has its original board and domains.
+
+It can now try the next candidate value.
+
+This is how the solver explores alternatives safely.
+
+21. WHAT IS THE BASE CASE?
+
+Your code:
+
+    if (bestR == -1) {
+        return true;
+    }
+
+bestR remains -1 if the scan finds no empty cell.
+
+That means every cell in the board has been assigned.
+
+Propagation has already checked the relevant constraints.
+
+So the solver reports success.
+
+22. WHAT HAPPENS WHEN A BRANCH SUCCEEDS?
+
+Your code:
+
+    if (propagateAndSearch(...)) {
+        for (int r = 0; r < n; r++) {
+            System.arraycopy(nextBoard[r], 0, board[r], 0, n);
+        }
+        return true;
+    }
+
+If the child branch succeeds:
+
+    1. Copy its solved board back into the current board.
+    2. Return true.
+    3. Stop exploring other candidates.
+
+This allows the successful solution to travel back through the recursive
+calls.
+
+23. WHAT ARE nodesExplored AND prunedBranches?
+
+nodesExplored: In this code, increases when the solver actually tries a
+candidate value for the selected MRV cell.
+
+prunedBranches: Increases when propagation detects an impossible state
+or when an empty domain is found.
+
+These are useful metrics for understanding solver work.
+
+They do not mean exactly the same thing:
+
+    nodesExplored = candidate assignments attempted.
+    prunedBranches = impossible search states rejected.
+
+24. WHAT IS PlacementStep?
+
+Your record:
+
+    public record PlacementStep(int row, int col, int value) {}
+
+It stores one placement:
+
+    row   = selected row
+    col   = selected column
+    value = value chosen
+
+Example:
+
+    new PlacementStep(2, 1, 3)
+
+Means:
+
+    Place value 3 at row 2, column 1.
+
+The steps list records the choices along the current successful search
+path.
+
+If a branch fails, its last step is removed.
+
+If the solver succeeds, the list contains the successful placement path.
+
+25. COMPLETE FLOW OF YOUR BRANCH-AND-BOUND SOLVER
+
+    solve(config)
+        |
+        v
+    Create board and domains
+        |
+        v
+    propagateAndSearch()
+        |
+        v
+    propagateBounds()
+        |
+        +--> Row/column elimination
+        |
+        +--> Naked singles
+        |
+        +--> Cage arithmetic bounds
+        |
+        +--> Tower visibility bounds
+        |
+        v
+    Did propagation find a contradiction?
+        |
+        +--> YES: prune branch and return false
+        |
+        +--> NO
+              |
+              v
+          Choose empty cell with smallest domain (MRV)
+              |
+              v
+          Is there an empty cell?
+              |
+              +--> NO: puzzle solved; return true
+              |
+              +--> YES
+                    |
+                    v
+                Try each candidate in its domain
+                    |
+                    v
+                Copy board and domains
+                    |
+                    v
+                Place candidate in the copy
+                    |
+                    v
+                Recursively propagate and search
+                    |
+                    +--> Success: copy solution back and return true
+                    |
+                    +--> Failure: remove step and try next candidate
+                    |
+                    v
+                No candidates left?
+                    |
+                    +--> Return false to parent
+
+26. COMPARISON WITH YOUR BACKTRACKING SOLVER
+
+    Feature             Backtracking          Branch-and-Bound
+    ----------------------------------------------------------------
+    Cell selection      Fixed row-major       MRV
+    Candidate values    1 to n, filtered      Values in domain
+    Domains             No separate domains   Yes
+    Propagation         Limited/local checks  Repeated propagation
+    Row/column rules    Used masks             Domain elimination
+    Cage checks         Partial/full checks    Arithmetic bounds
+    Tower checks        Completed lines        Prefix + completion bounds
+    Branch state        Shared state           Copied board/domains
+    Undo                place/remove            Discard failed copies
+    Early rejection     Yes                    More extensive pruning
+
+27. IMPORTANT DIFFERENCE: MRV DOES NOT MEAN THE NEXT CELL IN THE GRID
+
+In Backtracking:
+
+    idx = 0 -> [0][0]
+    idx = 1 -> [0][1]
+    idx = 2 -> [0][2]
+
+The order is fixed.
+
+In Branch-and-Bound:
+
+    It scans all empty cells and chooses the one with the fewest
+    remaining candidates.
+
+For example, it might choose:
+
+    [2][1] first,
+    then [0][3],
+    then [1][0].
+
+That is perfectly normal.
+
+The algorithm is choosing based on constraints, not visual position.
+
+28. IMPORTANT NOTES ABOUT THIS IMPLEMENTATION
+
+A. The code creates cageByCell and passes it to helper methods, but the
+shown helper methods do not currently use it. Cage checking iterates
+through config.cages() instead.
+
+B. The propagation loop assigns naked singles directly into board. Those
+forced assignments are not added to the PlacementStep list. The list
+mainly records explicit branch choices.
+
+C. The code’s exact completed-line tower check is important because
+prefix bounds alone are not the final visibility verification.
+
+D. This solver returns the solved board when successful. On failure, it
+returns null for the board and an empty steps list.
+
+E. The algorithm assumes the initial puzzle data is structurally valid.
+For example, cage definitions and clue arrays must match the grid.
+
+29. ONE-LINE SUMMARY
+
+Your Branch-and-Bound solver repeatedly reduces each cell’s possible
+values using row, column, cage and tower rules; chooses the cell with
+the fewest remaining choices; tries a candidate in a separate branch;
+and rejects that branch early if it cannot possibly lead to a solution.
