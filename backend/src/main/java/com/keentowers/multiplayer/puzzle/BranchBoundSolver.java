@@ -15,9 +15,11 @@ import java.util.List;
 @Service
 public class BranchBoundSolver {
 
+    // Records a candidate placement made during recursive branching.
     public record PlacementStep(int row, int col, int value) {
     }
 
+    // Exposes the solution, successful branch placements, and search statistics.
     public record BranchBoundOutcome(
             boolean solved,
             int[][] board,
@@ -28,13 +30,16 @@ public class BranchBoundSolver {
     ) {
     }
 
+    // Initializes the puzzle state and starts the recursive search.
     public BranchBoundOutcome solve(PuzzlePublicConfig config) {
         long startNs = System.nanoTime();
         int n = config.gridSize();
         int fullMask = ((1 << n) - 1) << 1; // bits 1..n
 
+        // Zero represents an empty cell; each domain is a bitmask of allowed values.
         int[][] board = new int[n][n];
         int[][] domains = new int[n][n];
+        // Build a cell-to-cage lookup from the supplied configuration.
         CageDto[][] cageByCell = new CageDto[n][n];
         if (config.cages() != null) {
             for (CageDto cage : config.cages()) {
@@ -56,6 +61,7 @@ public class BranchBoundSolver {
             }
         }
 
+        // Keep statistics and branch history local to this solve call.
         Metrics metrics = new Metrics();
         List<PlacementStep> steps = new ArrayList<>();
         boolean ok = propagateAndSearch(config, cageByCell, board, domains, steps, metrics);
@@ -79,6 +85,7 @@ public class BranchBoundSolver {
             Metrics metrics
     ) {
         int n = config.gridSize();
+        // Prune the current branch when its constraints cannot be satisfied.
         if (!propagateBounds(config, cageByCell, board, domains)) {
             metrics.prunedBranches++;
             return false;
@@ -109,23 +116,27 @@ public class BranchBoundSolver {
             return true; // All cells assigned and bounded constraints satisfied
         }
 
+        // Try allowed candidates in ascending order, preserving the search order.
         int mask = domains[bestR][bestC];
         for (int v = 1; v <= n; v++) {
             if ((mask & (1 << v)) == 0) continue;
 
             metrics.nodesExplored++;
+            // Isolate each branch so failed attempts cannot modify its parent state.
             int[][] nextBoard = copyGrid(board);
             int[][] nextDomains = copyGrid(domains);
             nextBoard[bestR][bestC] = v;
             nextDomains[bestR][bestC] = 1 << v;
             steps.add(new PlacementStep(bestR, bestC, v));
 
+            // On success, copy the solved board back to the caller.
             if (propagateAndSearch(config, cageByCell, nextBoard, nextDomains, steps, metrics)) {
                 for (int r = 0; r < n; r++) {
                     System.arraycopy(nextBoard[r], 0, board[r], 0, n);
                 }
                 return true;
             }
+            // Backtrack by removing the unsuccessful placement from the history.
             steps.remove(steps.size() - 1);
         }
         return false;
@@ -140,6 +151,7 @@ public class BranchBoundSolver {
         int n = config.gridSize();
         boolean changed = true;
 
+        // Repeat propagation until no more domains or assignments change.
         while (changed) {
             changed = false;
 
@@ -219,6 +231,7 @@ public class BranchBoundSolver {
         int target = cage.target();
         CageOperation op = cage.operation();
 
+        // A fully assigned cage must satisfy its arithmetic target exactly.
         if (empty.isEmpty()) {
             return switch (op) {
                 case NONE -> assignedVals.get(0) == target ? 0 : -1;
@@ -236,6 +249,7 @@ public class BranchBoundSolver {
         int remCount = empty.size();
         boolean narrowed = false;
 
+        // A single-cell cage permits only its target value.
         if (op == CageOperation.NONE && remCount == 1) {
             CellCoord c = empty.get(0);
             int needBit = 1 << target;
@@ -247,11 +261,13 @@ public class BranchBoundSolver {
             return narrowed ? 1 : 0;
         }
 
+        // Use the range 1..n to bound the possible sum of unassigned cells.
         if (op == CageOperation.ADD) {
             int minBound = assignedSum + remCount;
             int maxBound = assignedSum + remCount * n;
             if (target < minBound || target > maxBound) return -1;
 
+            // Keep candidates only if the remaining cells could reach the target.
             int minOther = (remCount - 1);
             int maxOther = (remCount - 1) * n;
             for (CellCoord c : empty) {
@@ -272,6 +288,7 @@ public class BranchBoundSolver {
                 }
             }
         } else if (op == CageOperation.MUL) {
+            // The assigned product must divide the target for a completion to exist.
             if (target % assignedProd != 0) return -1;
             int remTarget = target / assignedProd;
             long maxRemProd = 1;
@@ -293,6 +310,7 @@ public class BranchBoundSolver {
                 }
             }
         } else if ((op == CageOperation.SUB || op == CageOperation.DIV) && cells.size() == 2 && remCount == 1) {
+            // With one fixed operand, test each remaining candidate directly.
             int fixedVal = assignedVals.get(0);
             CellCoord c = empty.get(0);
             int mask = domains[c.row()][c.col()];
@@ -314,6 +332,7 @@ public class BranchBoundSolver {
         return narrowed ? 1 : 0;
     }
 
+    // Check horizontal and vertical visibility clues from both directions.
     private boolean checkTowerBounds(int[][] board, int[][] domains, int n, TowerCluesDto clues) {
         for (int r = 0; r < n; r++) {
             int[] row = board[r];
@@ -344,6 +363,7 @@ public class BranchBoundSolver {
                 break;
             }
         }
+        // Completed lines require exact visibility counts.
         if (full) {
             if (forwardClue > 0 && PuzzleGeneratorService.countVisible(line) != forwardClue) return false;
             if (backwardClue > 0 && PuzzleGeneratorService.countVisibleReversed(line) != backwardClue) return false;
@@ -359,12 +379,14 @@ public class BranchBoundSolver {
         return true;
     }
 
+    // Bound visibility using the fixed prefix before the first empty cell.
     private boolean checkDirectedPrefixBound(int[] line, int[] lineDom, int n, int clue, boolean forward) {
         int prefixVisible = 0;
         int maxPrefix = 0;
         int remainingSlots = 0;
         boolean hitEmpty = false;
 
+        // Traverse from the clue side; a taller value increases the visible count.
         for (int step = 0; step < n; step++) {
             int idx = forward ? step : (n - 1 - step);
             int v = line[idx];
@@ -388,12 +410,16 @@ public class BranchBoundSolver {
         return clue <= maxPossible;
     }
 
+    // Clone every row to avoid sharing mutable arrays between branches.
     private int[][] copyGrid(int[][] src) {
         int[][] copy = new int[src.length][];
-        for (int i = 0; i < src.length; i++) copy[i] = src[i].clone();
+        for (int row = 0; row < src.length; row++) {
+            copy[row] = src[row].clone();
+        }
         return copy;
     }
 
+    // Mutable counters shared by recursive calls within one search.
     private static final class Metrics {
         long nodesExplored = 0;
         long prunedBranches = 0;
