@@ -81,4 +81,50 @@ class PuzzleEngineTest {
         assertThat(bnbTrace.traceSteps().get(bnbTrace.traceSteps().size() - 1).action())
                 .isEqualTo(BranchBoundSolver.TraceAction.SOLUTION_FOUND);
     }
+
+    @Test
+    void solversEmitTreeHierarchyAndJavaLineMetadata() {
+        GeneratedPuzzle puzzle = generator.generateWithSeed(GameType.COMBINED, 4, Difficulty.MEDIUM, 77777L);
+        SolverSourceService sourceService = new SolverSourceService();
+
+        BacktrackingSolver.SolveTraceOutcome btTrace = backtrackingSolver.solveWithTrace(puzzle.publicConfig(), 500);
+        assertThat(btTrace.solved()).isTrue();
+        assertThat(btTrace.steps()).allSatisfy(step -> {
+            assertThat(step.eventType()).isNotBlank();
+            assertThat(step.methodName()).isNotBlank();
+            assertThat(step.lineNumber()).isGreaterThan(0);
+            assertThat(step.nodeId()).isNotNull();
+        });
+        assertThat(sourceService.getSource("BACKTRACKING").sections()).isNotEmpty();
+
+        BranchBoundSolver.BranchBoundTraceOutcome bnbTrace = branchBoundSolver.solveWithTrace(puzzle.publicConfig(), 500);
+        assertThat(bnbTrace.solved()).isTrue();
+        assertThat(bnbTrace.traceSteps()).allSatisfy(step -> {
+            assertThat(step.eventType()).isNotBlank();
+            assertThat(step.methodName()).isNotBlank();
+            assertThat(step.lineNumber()).isGreaterThan(0);
+            assertThat(step.nodeId()).isNotNull();
+        });
+        assertThat(sourceService.getSource("BRANCH_BOUND").sections()).isNotEmpty();
+
+        // Also test a puzzle requiring actual branching, pruning, and backtracking (5x5 TOWERS HARD)
+        GeneratedPuzzle branchingPuzzle = generator.generateWithSeed(GameType.TOWERS, 5, Difficulty.HARD, 10101L);
+        BranchBoundSolver.BranchBoundTraceOutcome branchTrace =
+                branchBoundSolver.solveWithTrace(branchingPuzzle.publicConfig(), 1500);
+        assertThat(branchTrace.solved()).isTrue();
+        assertThat(branchTrace.nodesExplored()).isGreaterThan(1);
+        assertThat(branchTrace.prunedBranches()).isGreaterThan(0);
+        long distinctNodes = branchTrace.traceSteps().stream()
+                .map(BranchBoundSolver.BranchBoundTraceStep::nodeId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .count();
+        assertThat(distinctNodes).isGreaterThan(3);
+        assertThat(branchTrace.traceSteps())
+                .anyMatch(s -> "BRANCH_CREATED".equals(s.eventType()) && s.parentNodeId() != null);
+        assertThat(branchTrace.traceSteps())
+                .anyMatch(s -> "BRANCH_PRUNED".equals(s.eventType()));
+        assertThat(branchTrace.traceSteps())
+                .anyMatch(s -> "BACKTRACK".equals(s.eventType()));
+    }
 }

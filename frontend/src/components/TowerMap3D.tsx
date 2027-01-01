@@ -56,7 +56,7 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
     const height = 280;
 
     const scene = new THREE.Scene();
-    const bgHex = isDark ? 0x0b1222 : 0xf1f5f9;
+    const bgHex = isDark ? 0x14161b : 0xf3efe6;
     scene.background = new THREE.Color(bgHex);
     scene.fog = new THREE.Fog(bgHex, gridSize * 2.4 + 4, gridSize * 4.5 + 14);
 
@@ -67,21 +67,21 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, isDark ? 0.78 : 0.92);
+    const ambient = new THREE.AmbientLight(0xffffff, isDark ? 0.78 : 0.94);
     scene.add(ambient);
 
     const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.0);
     dirLight.position.set(8, 15, 10);
     scene.add(dirLight);
 
-    const rimLight = new THREE.DirectionalLight(0x3b82f6, 0.4);
+    const rimLight = new THREE.DirectionalLight(0x0f766e, 0.35);
     rimLight.position.set(-8, 6, -10);
     scene.add(rimLight);
 
     const baseGeo = new THREE.BoxGeometry(gridSize + 0.7, 0.22, gridSize + 0.7);
     const baseMat = new THREE.MeshStandardMaterial({
-      color: isDark ? 0x162238 : 0xe2e8f0,
-      roughness: 0.78,
+      color: isDark ? 0x1e2028 : 0xe7e1d5,
+      roughness: 0.82,
     });
     const baseMesh = new THREE.Mesh(baseGeo, baseMat);
     baseMesh.position.set(0, -0.11, 0);
@@ -90,8 +90,8 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
     const gridHelper = new THREE.GridHelper(
       gridSize,
       gridSize,
-      isDark ? 0x3b82f6 : 0x64748b,
-      isDark ? 0x26354d : 0xcbd5e1
+      isDark ? 0x52525b : 0xa8a29e,
+      isDark ? 0x2a2d36 : 0xd6cfc0
     );
     gridHelper.position.y = 0.01;
     scene.add(gridHelper);
@@ -99,7 +99,7 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
     const meshes: THREE.Mesh[][] = [];
     const edgesList: THREE.EdgesGeometry[] = [];
     const lineMat = new THREE.LineBasicMaterial({
-      color: isDark ? 0x0f172a : 0x334155,
+      color: isDark ? 0x111215 : 0x44403c,
       transparent: true,
       opacity: isDark ? 0.55 : 0.35,
     });
@@ -185,19 +185,19 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
 
         const mat = mesh.material as THREE.MeshStandardMaterial;
         if (val === 0) {
-          mat.color.setHex(isSelected ? 0x3b82f6 : isDark ? 0x1e293b : 0xcbd5e1);
-          mat.emissive.setHex(isSelected ? 0x1d4ed8 : 0x000000);
+          mat.color.setHex(isSelected ? 0xc2410c : isDark ? 0x252830 : 0xd6cfc0);
+          mat.emissive.setHex(isSelected ? 0x7c2d12 : 0x000000);
         } else if (isError) {
-          mat.color.setHex(0xef4444);
+          mat.color.setHex(0xb91c1c);
           mat.emissive.setHex(isDark ? 0x7f1d1d : 0x450a0a);
         } else if (isSelected) {
-          mat.color.setHex(0x3b82f6);
-          mat.emissive.setHex(isDark ? 0x1e40af : 0x1d4ed8);
+          mat.color.setHex(0xc2410c);
+          mat.emissive.setHex(isDark ? 0x7c2d12 : 0x9a3412);
         } else if (isGiven) {
-          mat.color.setHex(0xf59e0b);
+          mat.color.setHex(0xd97706);
           mat.emissive.setHex(0x000000);
         } else {
-          mat.color.setHex(0x16a34a);
+          mat.color.setHex(0x0f766e);
           mat.emissive.setHex(0x000000);
         }
       }
@@ -254,7 +254,7 @@ export const TowerMap3D: React.FC<TowerMap3DProps> = ({
 
       <div className="tower-legend-row">
         <span>Drag 3D view to orbit</span>
-        <span>Gold: Given • Green: Placed • Blue: Selected • Red: Error</span>
+        <span>Ochre: Given • Teal: Placed • Terracotta: Selected • Red: Error</span>
       </div>
     </div>
   );

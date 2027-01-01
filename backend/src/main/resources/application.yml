@@ -3,30 +3,8 @@ server:
 
 spring:
   application:
-    name: keen-towers-multiplayer
-  datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DB:keen_towers}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-    username: ${DB_USERNAME:${MYSQL_USER:root}}
-    password: ${DB_PASSWORD:${MYSQL_PASSWORD:root}}
-    driver-class-name: com.mysql.cj.jdbc.Driver
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    open-in-view: false
-    properties:
-      hibernate:
-        dialect: org.hibernate.dialect.MySQLDialect
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
-    baseline-on-migrate: true
+    name: keen-towers-solver
 
 app:
   cors:
     allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:*}
-  multiplayer:
-    waiting-room-ttl-minutes: 30
-    disconnect-grace-seconds: 120
-    timer-tick-ms: 1000
-    max-timer-minutes: 180
-    min-timer-minutes: 1

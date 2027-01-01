@@ -7,6 +7,8 @@ import com.keentowers.multiplayer.puzzle.BacktrackingSolver.SolveTraceOutcome;
 import com.keentowers.multiplayer.puzzle.BranchBoundSolver;
 import com.keentowers.multiplayer.puzzle.BranchBoundSolver.BranchBoundTraceOutcome;
 import com.keentowers.multiplayer.puzzle.PuzzlePublicConfig;
+import com.keentowers.multiplayer.puzzle.SolverSourceService;
+import com.keentowers.multiplayer.puzzle.SolverSourceService.SolverSourceResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,13 +19,21 @@ public class SolverController {
 
     private final BacktrackingSolver backtrackingSolver;
     private final BranchBoundSolver branchBoundSolver;
+    private final SolverSourceService solverSourceService;
 
     public SolverController(
             BacktrackingSolver backtrackingSolver,
-            BranchBoundSolver branchBoundSolver
+            BranchBoundSolver branchBoundSolver,
+            SolverSourceService solverSourceService
     ) {
         this.backtrackingSolver = backtrackingSolver;
         this.branchBoundSolver = branchBoundSolver;
+        this.solverSourceService = solverSourceService;
+    }
+
+    @GetMapping("/source/{algorithm}")
+    public ResponseEntity<SolverSourceResponse> getSolverSource(@PathVariable String algorithm) {
+        return ResponseEntity.ok(solverSourceService.getSource(algorithm));
     }
 
     @PostMapping("/backtracking")

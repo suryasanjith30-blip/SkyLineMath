@@ -1,25 +1,87 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowRight,
   Bot,
-  Globe,
   HelpCircle,
-  History,
-  Layers,
   Moon,
+  Play,
+  Settings,
   Sun,
   User,
   Users,
   X,
 } from 'lucide-react';
+import blockTowersBg from './assets/block-towers-bg.jpg';
 import { LocalMultiplayerBoard } from './components/LocalMultiplayerBoard';
-import { MatchHistoryPanel } from './components/MatchHistoryPanel';
-import { OnlineMultiplayerFlow } from './components/OnlineMultiplayerFlow';
+import { SettingsModal } from './components/SettingsModal';
 import { SingleAndAiMode } from './components/SingleAndAiMode';
 import { TimerConfigModal } from './components/TimerConfigModal';
+import { useGameSettings } from './hooks/useGameSettings';
 import { Difficulty, GameType, PlayMode, TimerConfig } from './types/multiplayer';
 
-type Screen = 'HOME' | 'TIMER_SETUP' | 'PLAYING' | 'ONLINE' | 'HISTORY';
-export type ThemeMode = 'light' | 'dark';
+type Screen = 'FRONT' | 'MODES' | 'TIMER_SETUP' | 'PLAYING';
+
+interface AppHistoryState {
+  screen: Screen;
+  selectedMode: PlayMode;
+  timerConfig: TimerConfig;
+  depth: number;
+  modesDepth?: number;
+}
+
+const DEFAULT_TIMER_CONFIG: TimerConfig = {
+  timerEnabled: true,
+  durationMinutes: 10,
+};
+
+const SCREEN_HASHES: Record<Screen, string> = {
+  FRONT: '#home',
+  MODES: '#modes',
+  TIMER_SETUP: '#setup',
+  PLAYING: '#play',
+};
+
+function parseScreenFromHash(hash: string): Screen {
+  switch (hash) {
+    case '#modes':
+      return 'MODES';
+    case '#setup':
+      return 'TIMER_SETUP';
+    case '#play':
+      return 'PLAYING';
+    default:
+      return 'FRONT';
+  }
+}
+
+function isValidScreen(value: unknown): value is Screen {
+  return value === 'FRONT' || value === 'MODES' || value === 'TIMER_SETUP' || value === 'PLAYING';
+}
+
+function isValidPlayMode(value: unknown): value is PlayMode {
+  return value === 'SINGLE' || value === 'VS_AI' || value === 'LOCAL_MULTIPLAYER';
+}
+
+function readInitialHistoryState(): AppHistoryState {
+  const raw = window.history.state as Partial<AppHistoryState> | null;
+  if (raw && isValidScreen(raw.screen)) {
+    return {
+      screen: raw.screen,
+      selectedMode: isValidPlayMode(raw.selectedMode) ? raw.selectedMode : 'SINGLE',
+      timerConfig: raw.timerConfig ?? DEFAULT_TIMER_CONFIG,
+      depth: typeof raw.depth === 'number' ? raw.depth : 0,
+      modesDepth: typeof raw.modesDepth === 'number' ? raw.modesDepth : undefined,
+    };
+  }
+  const initialScreen = parseScreenFromHash(window.location.hash);
+  return {
+    screen: initialScreen,
+    selectedMode: 'SINGLE',
+    timerConfig: DEFAULT_TIMER_CONFIG,
+    depth: 0,
+    modesDepth: initialScreen === 'MODES' ? 0 : undefined,
+  };
+}
 
 const GAME_TYPES: { value: GameType; label: string }[] = [
   { value: 'COMBINED', label: 'Combined' },
@@ -35,112 +97,234 @@ const DIFFICULTIES: { value: Difficulty; label: string }[] = [
 ];
 
 export const App: React.FC = () => {
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('keen_towers_theme');
-    return saved === 'light' || saved === 'dark' ? saved : 'light';
-  });
+  const { settings, updateSettings, resetSettings } = useGameSettings();
   const [showRules, setShowRules] = useState<boolean>(false);
-  const [screen, setScreen] = useState<Screen>('HOME');
-  const [selectedMode, setSelectedMode] = useState<PlayMode>('SINGLE');
-  const [gameType, setGameType] = useState<GameType>('COMBINED');
-  const [gridSize, setGridSize] = useState<number>(4);
-  const [difficulty, setDifficulty] = useState<Difficulty>('MEDIUM');
-  const [player1Name, setPlayer1Name] = useState<string>('Player 1');
-  const [player2Name, setPlayer2Name] = useState<string>('Player 2');
-  const [timerConfig, setTimerConfig] = useState<TimerConfig>({
-    timerEnabled: true,
-    durationMinutes: 10,
-  });
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [initialNav] = useState<AppHistoryState>(() => readInitialHistoryState());
+  const [screen, setScreen] = useState<Screen>(initialNav.screen);
+  const [selectedMode, setSelectedMode] = useState<PlayMode>(initialNav.selectedMode);
 
+  const [gameType, setGameType] = useState<GameType>(settings.defaultGameType);
+  const [gridSize, setGridSize] = useState<number>(settings.defaultGridSize);
+  const [difficulty, setDifficulty] = useState<Difficulty>(settings.defaultDifficulty);
+  const [player1Name, setPlayer1Name] = useState<string>(settings.player1Name);
+  const [player2Name, setPlayer2Name] = useState<string>(settings.player2Name);
+  const [timerConfig, setTimerConfig] = useState<TimerConfig>(initialNav.timerConfig);
+
+  // Sync match setup defaults when user edits defaults in Settings
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('keen_towers_theme', theme);
-  }, [theme]);
+    setGameType(settings.defaultGameType);
+    setGridSize(settings.defaultGridSize);
+    setDifficulty(settings.defaultDifficulty);
+    setPlayer1Name(settings.player1Name);
+    setPlayer2Name(settings.player2Name);
+  }, [
+    settings.defaultGameType,
+    settings.defaultGridSize,
+    settings.defaultDifficulty,
+    settings.player1Name,
+    settings.player2Name,
+  ]);
+
+  // Register initial browser history entry and handle browser Back/Forward buttons
+  useEffect(() => {
+    window.history.replaceState(initialNav, '', SCREEN_HASHES[initialNav.screen]);
+
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state as Partial<AppHistoryState> | null;
+      const nextScreen =
+        state && isValidScreen(state.screen)
+          ? state.screen
+          : parseScreenFromHash(window.location.hash);
+
+      setShowRules(false);
+      setShowSettings(false);
+      setScreen(nextScreen);
+      if (state && isValidPlayMode(state.selectedMode)) {
+        setSelectedMode(state.selectedMode);
+      }
+      if (state?.timerConfig) {
+        setTimerConfig(state.timerConfig);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [initialNav]);
+
+  const navigateTo = useCallback(
+    (nextScreen: Screen, options?: { mode?: PlayMode; timerConfig?: TimerConfig }) => {
+      const nextMode = options?.mode ?? selectedMode;
+      const nextTimer = options?.timerConfig ?? timerConfig;
+
+      if (
+        nextScreen === screen &&
+        nextMode === selectedMode &&
+        nextTimer === timerConfig
+      ) {
+        return;
+      }
+
+      const currentState = window.history.state as Partial<AppHistoryState> | null;
+      const currentDepth = typeof currentState?.depth === 'number' ? currentState.depth : 0;
+      const nextDepth = currentDepth + 1;
+      const nextModesDepth =
+        nextScreen === 'MODES'
+          ? nextDepth
+          : nextScreen === 'TIMER_SETUP' || nextScreen === 'PLAYING'
+          ? currentState?.modesDepth
+          : undefined;
+
+      const nextState: AppHistoryState = {
+        screen: nextScreen,
+        selectedMode: nextMode,
+        timerConfig: nextTimer,
+        depth: nextDepth,
+        modesDepth: nextModesDepth,
+      };
+
+      window.history.pushState(nextState, '', SCREEN_HASHES[nextScreen]);
+      setSelectedMode(nextMode);
+      setTimerConfig(nextTimer);
+      setScreen(nextScreen);
+    },
+    [screen, selectedMode, timerConfig]
+  );
 
   const launchMode = (mode: PlayMode) => {
-    setSelectedMode(mode);
-    if (mode === 'ONLINE_MULTIPLAYER') {
-      setScreen('ONLINE');
-    } else {
-      setScreen('TIMER_SETUP');
-    }
+    navigateTo('TIMER_SETUP', { mode });
   };
 
-  return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand-lockup" onClick={() => setScreen('HOME')} role="button" tabIndex={0}>
-          <div className="brand-icon-box">
-            <Layers size={20} />
-          </div>
-          <div>
-            <h1>Keen + Towers</h1>
-            <span>Logic Cages &amp; 3D Skyscrapers</span>
-          </div>
-        </div>
+  const handleBackToModes = useCallback(() => {
+    const currentState = window.history.state as Partial<AppHistoryState> | null;
+    if (
+      typeof currentState?.depth === 'number' &&
+      typeof currentState?.modesDepth === 'number' &&
+      currentState.depth > currentState.modesDepth
+    ) {
+      window.history.go(currentState.modesDepth - currentState.depth);
+    } else {
+      navigateTo('MODES');
+    }
+  }, [navigateTo]);
 
-        <nav className="top-nav">
-          <button
-            type="button"
-            className={`nav-btn ${screen === 'HOME' ? 'active' : ''}`}
-            onClick={() => setScreen('HOME')}
-          >
-            Modes
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${screen === 'ONLINE' ? 'active' : ''}`}
-            onClick={() => setScreen('ONLINE')}
-          >
-            <Globe size={15} /> Online Multiplayer
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${screen === 'HISTORY' ? 'active' : ''}`}
-            onClick={() => setScreen('HISTORY')}
-          >
-            <History size={15} /> History
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="How to play"
-            title="How to play"
-            onClick={() => setShowRules(true)}
-          >
-            <HelpCircle size={17} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Toggle theme"
-            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-        </nav>
+  return (
+    <div>
+      <header className="app-header-bar">
+        <div className="app-header-inner">
+          <div className="brand-lockup" onClick={() => navigateTo('FRONT')} role="button" tabIndex={0}>
+            <div className="brand-mark">K+</div>
+            <h1>Keen + Towers</h1>
+          </div>
+
+          <nav className="top-nav">
+            <button
+              type="button"
+              className={`nav-btn ${screen === 'FRONT' ? 'active' : ''}`}
+              onClick={() => navigateTo('FRONT')}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${screen === 'MODES' ? 'active' : ''}`}
+              onClick={() => navigateTo('MODES')}
+            >
+              Play
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => setShowSettings(true)}
+            >
+              <Settings size={17} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="How to play"
+              title="How to play"
+              onClick={() => setShowRules(true)}
+            >
+              <HelpCircle size={17} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Toggle theme"
+              title={settings.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={() =>
+                updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+              }
+            >
+              {settings.theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+          </nav>
+        </div>
       </header>
 
-      <main className="app-main">
-        {screen === 'HOME' && (
-          <div className="home-hub">
-            <section className="config-banner">
-              <div className="home-hero">
-                <div>
-                  <h2>New Match Setup</h2>
-                  <p className="muted-text" style={{ margin: 0 }}>
-                    Choose your puzzle rules, grid size, and player names, then pick a game mode below.
-                  </p>
-                </div>
-                <span className="config-pill">
-                  {gameType} • {gridSize}×{gridSize} • {difficulty}
-                </span>
+      <main className={screen === 'FRONT' ? 'front-main' : 'app-shell'}>
+        {screen === 'FRONT' && (
+          <section
+            className="front-hero"
+            style={{ backgroundImage: `url(${blockTowersBg})` }}
+          >
+            <div className="front-hero-scrim" />
+            <div className="front-hero-content">
+              <div className="front-eyebrow">Arithmetic Cages &amp; Skyline Logic</div>
+              <h2 className="front-title">Keen + Towers</h2>
+              <p className="front-subtitle">
+                Build the grid so every row and column holds 1–N once, every cage hits its math target,
+                and every block tower matches the skyline clues.
+              </p>
+
+              <div className="front-actions">
+                <button
+                  type="button"
+                  className="btn-primary front-play-btn"
+                  onClick={() => navigateTo('MODES')}
+                >
+                  <Play size={17} /> Play
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary front-secondary-btn"
+                  onClick={() => setShowSettings(true)}
+                >
+                  <Settings size={16} /> Settings
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary front-secondary-btn"
+                  onClick={() => setShowRules(true)}
+                >
+                  <HelpCircle size={16} /> How to Play
+                </button>
               </div>
 
-              <div className="setup-grid-modern">
+              <div className="front-quick-meta">
+                <span>
+                  Current defaults: <strong>{gameType}</strong> • <strong>{gridSize}×{gridSize}</strong> •{' '}
+                  <strong>{difficulty}</strong>
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {screen === 'MODES' && (
+          <div className="home-layout">
+            <section className="config-banner">
+              <div className="home-intro">
+                <h2>Choose a Puzzle</h2>
+                <p>Configure this match or adjust defaults anytime in Settings.</p>
+              </div>
+
+              <div className="setup-stack">
                 <div className="setup-group">
-                  <span className="field-label">Game Type</span>
+                  <span className="field-label">Puzzle Type</span>
                   <div className="segmented-row">
                     {GAME_TYPES.map((gt) => (
                       <button
@@ -186,84 +370,75 @@ export const App: React.FC = () => {
                     ))}
                   </div>
                 </div>
-              </div>
 
-              <div className="setup-fields">
-                <label>
-                  Player 1 Name
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={player1Name}
-                    onChange={(e) => setPlayer1Name(e.target.value)}
-                    placeholder="Player 1"
-                  />
-                </label>
+                <div className="setup-fields">
+                  <label>
+                    Player 1 Name
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={player1Name}
+                      onChange={(e) => setPlayer1Name(e.target.value)}
+                      placeholder="Player 1"
+                    />
+                  </label>
 
-                <label>
-                  Player 2 Name (Local)
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={player2Name}
-                    onChange={(e) => setPlayer2Name(e.target.value)}
-                    placeholder="Player 2"
-                  />
-                </label>
+                  <label>
+                    Player 2 Name (Local)
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={player2Name}
+                      onChange={(e) => setPlayer2Name(e.target.value)}
+                      placeholder="Player 2"
+                    />
+                  </label>
+                </div>
               </div>
             </section>
 
-            <section className="mode-cards-grid">
-              <button type="button" className="mode-card" onClick={() => launchMode('SINGLE')}>
-                <div className="mode-card-top">
-                  <div className="mode-icon-pill">
+            <section className="mode-list">
+              <button type="button" className="mode-row-btn primary-mode" onClick={() => launchMode('SINGLE')}>
+                <div className="mode-row-left">
+                  <div className="mode-icon-circle">
                     <User size={19} />
                   </div>
-                  <span className="mode-tag">Solo + Solver</span>
+                  <div>
+                    <h3>Single Player</h3>
+                    <p>Play solo with 3D towers and Backtracking / Branch-and-Bound solver playback.</p>
+                  </div>
                 </div>
-                <h3>Single Player</h3>
-                <p>Solve independently with 3D towers and live Backtracking &amp; Branch-and-Bound inspection.</p>
+                <ArrowRight size={18} className="mode-arrow" />
               </button>
 
-              <button type="button" className="mode-card" onClick={() => launchMode('VS_AI')}>
-                <div className="mode-card-top">
-                  <div className="mode-icon-pill">
+              <button type="button" className="mode-row-btn" onClick={() => launchMode('VS_AI')}>
+                <div className="mode-row-left">
+                  <div className="mode-icon-circle">
                     <Bot size={19} />
                   </div>
-                  <span className="mode-tag">AI Race</span>
+                  <div>
+                    <h3>VS AI</h3>
+                    <p>Race the Branch-and-Bound solver and compare nodes explored &amp; timing.</p>
+                  </div>
                 </div>
-                <h3>VS AI</h3>
-                <p>Compete against the Branch-and-Bound solver with your own timer and comparison metrics.</p>
+                <ArrowRight size={18} className="mode-arrow" />
               </button>
 
               <button
                 type="button"
-                className="mode-card highlight"
+                className="mode-row-btn"
                 onClick={() => launchMode('LOCAL_MULTIPLAYER')}
               >
-                <div className="mode-card-top">
-                  <div className="mode-icon-pill">
+                <div className="mode-row-left">
+                  <div className="mode-icon-circle">
                     <Users size={19} />
                   </div>
-                  <span className="mode-tag">Same Device</span>
-                </div>
-                <h3>Local Multiplayer</h3>
-                <p>Two side-by-side independent boards &amp; 3D maps sharing a synchronized match clock.</p>
-              </button>
-
-              <button
-                type="button"
-                className="mode-card highlight"
-                onClick={() => launchMode('ONLINE_MULTIPLAYER')}
-              >
-                <div className="mode-card-top">
-                  <div className="mode-icon-pill">
-                    <Globe size={19} />
+                  <div>
+                    <h3>Local Multiplayer</h3>
+                    <p>Two independent boards side by side on the same device.</p>
                   </div>
-                  <span className="mode-tag">Cross-Device</span>
                 </div>
-                <h3>Online Multiplayer</h3>
-                <p>Create or join private rooms across devices with live STOMP sync and server validation.</p>
+                <ArrowRight size={18} className="mode-arrow" />
               </button>
             </section>
           </div>
@@ -274,10 +449,9 @@ export const App: React.FC = () => {
             <TimerConfigModal
               mode={selectedMode}
               confirmLabel="Start Match"
-              onCancel={() => setScreen('HOME')}
+              onCancel={handleBackToModes}
               onConfirm={(cfg) => {
-                setTimerConfig(cfg);
-                setScreen('PLAYING');
+                navigateTo('PLAYING', { timerConfig: cfg });
               }}
             />
           </div>
@@ -291,7 +465,8 @@ export const App: React.FC = () => {
             gridSize={gridSize}
             difficulty={difficulty}
             timerConfig={timerConfig}
-            onExit={() => setScreen('HOME')}
+            settings={settings}
+            onExit={handleBackToModes}
           />
         )}
 
@@ -303,20 +478,26 @@ export const App: React.FC = () => {
             gridSize={gridSize}
             difficulty={difficulty}
             timerConfig={timerConfig}
-            onExit={() => setScreen('HOME')}
+            settings={settings}
+            onExit={handleBackToModes}
           />
         )}
-
-        {screen === 'ONLINE' && <OnlineMultiplayerFlow onExit={() => setScreen('HOME')} />}
-
-        {screen === 'HISTORY' && <MatchHistoryPanel />}
       </main>
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          onUpdate={updateSettings}
+          onReset={resetSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {showRules && (
         <div className="modal-backdrop" onClick={() => setShowRules(false)}>
           <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="panel-header">
-              <h3 style={{ margin: 0 }}>How to Play Keen + Towers</h3>
+              <h3 style={{ margin: 0 }}>How to Play</h3>
               <button
                 type="button"
                 className="icon-btn"
@@ -328,22 +509,22 @@ export const App: React.FC = () => {
             </div>
             <ul className="rules-list">
               <li>
-                <strong>Latin Square:</strong> Fill each row and column of the N×N grid with digits{' '}
-                <code>1..N</code> without repeats.
+                <strong>No Repeats:</strong> Fill every row and column of the N×N grid with digits{' '}
+                <code>1..N</code> once each.
               </li>
               <li>
-                <strong>Keen Cages:</strong> Bold-bordered regions show a target and operation (<code>+</code>,{' '}
-                <code>−</code>, <code>×</code>, <code>÷</code>). The digits inside each cage must combine to hit that target.
+                <strong>Keen Cages:</strong> Bold-bordered cages show a target and operator (<code>+</code>,{' '}
+                <code>−</code>, <code>×</code>, <code>÷</code>) that the cells inside must produce.
               </li>
               <li>
-                <strong>Tower Clues:</strong> Edge numbers indicate how many buildings are visible from that side—taller buildings block shorter ones behind them.
+                <strong>Tower Clues:</strong> Edge numbers show how many buildings are visible from that side—taller buildings hide shorter ones behind them.
               </li>
               <li>
-                <strong>Controls:</strong> Click any cell and type <code>1..N</code>, use <code>Backspace</code> to clear, or arrow keys to navigate. Watch the 3D Skyline update live!
+                <strong>Controls:</strong> Click any cell and type <code>1..N</code>, press <code>Backspace</code> to clear, or use Arrow keys to move.
               </li>
             </ul>
             <button type="button" className="btn-primary full-width" onClick={() => setShowRules(false)}>
-              Got It
+              Back to Game
             </button>
           </div>
         </div>

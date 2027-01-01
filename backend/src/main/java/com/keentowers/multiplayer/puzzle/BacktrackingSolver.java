@@ -15,6 +15,20 @@ public class BacktrackingSolver {
 
     public static final int DEFAULT_MAX_TRACE_STEPS = 1500;
 
+    // Exact 1-based line numbers in this source file for synchronized code highlighting
+    private static final int LINE_BT_BASE = 113;
+    private static final int LINE_BT_CELL_SELECT = 117;
+    private static final int LINE_BT_CANDIDATE_LOOP = 128;
+    private static final int LINE_BT_CONSISTENCY_CHECK = 141;
+    private static final int LINE_BT_RECURSE = 147;
+    private static final int LINE_BT_BACKTRACK_REMOVE = 151;
+    private static final int LINE_BT_SOLVED = 92;
+    private static final int LINE_CONSISTENT_CAGE = 202;
+    private static final int LINE_CONSISTENT_TOWER = 214;
+    private static final int LINE_CHECK_CAGE = 253;
+    private static final int LINE_PLACE = 380;
+    private static final int LINE_REMOVE = 389;
+
     public enum TraceAction {
         TEST_CANDIDATE,
         PLACE_ACCEPTED,
@@ -30,7 +44,14 @@ public class BacktrackingSolver {
             int col,
             int value,
             String reason,
-            int[][] boardSnapshot
+            int[][] boardSnapshot,
+            String eventType,
+            String methodName,
+            int lineNumber,
+            Integer nodeId,
+            Integer parentNodeId,
+            int depth,
+            String branchStatus
     ) {
     }
 
@@ -55,7 +76,7 @@ public class BacktrackingSolver {
     public SolveOutcome solve(PuzzlePublicConfig config) {
         long startNs = System.nanoTime();
         State state = new State(config, 0);
-        boolean solved = backtrack(state, 0);
+        boolean solved = backtrack(state, 0, 0, 0);
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         return new SolveOutcome(solved, solved ? state.copyBoard() : null, state.nodesVisited, elapsedMs);
     }
@@ -64,9 +85,14 @@ public class BacktrackingSolver {
         int cap = maxTraceSteps > 0 ? Math.min(maxTraceSteps, 5000) : DEFAULT_MAX_TRACE_STEPS;
         long startNs = System.nanoTime();
         State state = new State(config, cap);
-        boolean solved = backtrack(state, 0);
+        state.record(TraceAction.TEST_CANDIDATE, -1, -1, 0,
+                "Initialized Root node. Starting row-major DFS backtracking traversal.",
+                "ROOT_INIT", "backtrack", LINE_BT_BASE, 0, null, 0, "EXPLORING");
+        boolean solved = backtrack(state, 0, 0, 0);
         if (solved) {
-            state.record(TraceAction.SOLUTION_FOUND, -1, -1, 0, "Backtracking found a valid complete solution.");
+            state.record(TraceAction.SOLUTION_FOUND, -1, -1, 0,
+                    "Backtracking found a valid complete solution!",
+                    "SOLUTION_FOUND", "backtrack", LINE_BT_SOLVED, state.lastAcceptedNodeId, null, state.lastDepth, "SOLUTION_PATH");
         }
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         return new SolveTraceOutcome(
@@ -84,15 +110,19 @@ public class BacktrackingSolver {
         return countBacktrack(state, 0, limit);
     }
 
-    private boolean backtrack(State s, int idx) {
+    private boolean backtrack(State s, int idx, int parentNodeId, int depth) {
         if (idx == s.totalCells) {
             return true;
         }
         int r = idx / s.n;
         int c = idx % s.n;
         if (s.fixed[r][c]) {
-            return backtrack(s, idx + 1);
+            return backtrack(s, idx + 1, parentNodeId, depth);
         }
+
+        s.record(TraceAction.TEST_CANDIDATE, r, c, 0,
+                "Row-major traversal selected cell [" + (r + 1) + "][" + (c + 1) + "]. Generating candidates 1.." + s.n + ".",
+                "CELL_SELECTED", "backtrack", LINE_BT_CELL_SELECT, parentNodeId, null, depth, "EXPLORING");
 
         int usedMask = s.rowUsed[r] | s.colUsed[c];
         for (int v = 1; v <= s.n; v++) {
@@ -100,24 +130,32 @@ public class BacktrackingSolver {
             if ((usedMask & bit) != 0) {
                 continue;
             }
+            int childNodeId = s.allocateNodeId();
+            int childDepth = depth + 1;
             s.nodesVisited++;
             s.place(r, c, v);
             s.record(TraceAction.TEST_CANDIDATE, r, c, v,
-                    "Row-major visit (" + (r + 1) + "," + (c + 1) + "): testing candidate " + v + ".");
+                    "Trying candidate " + v + " at cell [" + (r + 1) + "][" + (c + 1) + "].",
+                    "CANDIDATE_TRIED", "place", LINE_PLACE, childNodeId, parentNodeId, childDepth, "EXPLORING");
 
-            String violation = checkLocalConsistencyReason(s, r, c);
+            ConsistencyViolation violation = checkLocalConsistencyReason(s, r, c);
             if (violation == null) {
+                s.lastAcceptedNodeId = childNodeId;
+                s.lastDepth = childDepth;
                 s.record(TraceAction.PLACE_ACCEPTED, r, c, v,
-                        "Accepted " + v + " at (" + (r + 1) + "," + (c + 1) + ").");
-                if (backtrack(s, idx + 1)) {
+                        "All constraints satisfied for " + v + " at [" + (r + 1) + "][" + (c + 1) + "]. Recursing deeper (DFS).",
+                        "VALUE_PLACED", "backtrack", LINE_BT_RECURSE, childNodeId, parentNodeId, childDepth, "VALID_CANDIDATE");
+                if (backtrack(s, idx + 1, childNodeId, childDepth)) {
                     return true;
                 }
                 s.remove(r, c, v);
                 s.record(TraceAction.BACKTRACK_REMOVE, r, c, v,
-                        "Backtracking: removed " + v + " from (" + (r + 1) + "," + (c + 1) + ") after deeper dead end.");
+                        "Deeper branch failed. Backtracking: removed " + v + " from [" + (r + 1) + "][" + (c + 1) + "].",
+                        "BACKTRACK", "remove", LINE_REMOVE, childNodeId, parentNodeId, childDepth, "BACKTRACKED");
             } else {
                 s.record(TraceAction.REJECT_CONSTRAINT, r, c, v,
-                        "Rejected " + v + " at (" + (r + 1) + "," + (c + 1) + "): " + violation);
+                        "Rejected candidate " + v + " at [" + (r + 1) + "][" + (c + 1) + "]: " + violation.message,
+                        "CONSTRAINT_CHECKED", violation.methodName, violation.lineNumber, childNodeId, parentNodeId, childDepth, "REJECTED");
                 s.remove(r, c, v);
             }
         }
@@ -155,11 +193,18 @@ public class BacktrackingSolver {
         return found;
     }
 
-    private String checkLocalConsistencyReason(State s, int r, int c) {
+    private record ConsistencyViolation(String message, String methodName, int lineNumber) {
+    }
+
+    private ConsistencyViolation checkLocalConsistencyReason(State s, int r, int c) {
         if ((s.gameType == GameType.KEEN || s.gameType == GameType.COMBINED) && s.cageByCell[r][c] != null) {
             CageDto cage = s.cageByCell[r][c];
             if (!checkCagePartialOrFull(s.board, cage)) {
-                return "violates cage #" + cage.id() + " (" + cage.target() + " " + cage.operation() + ").";
+                return new ConsistencyViolation(
+                        "violates cage #" + cage.id() + " (" + cage.target() + " " + cage.operation() + ").",
+                        "checkCagePartialOrFull",
+                        LINE_CHECK_CAGE
+                );
             }
         }
         if ((s.gameType == GameType.TOWERS || s.gameType == GameType.COMBINED) && s.clues != null) {
@@ -167,10 +212,18 @@ public class BacktrackingSolver {
                 int left = s.clues.left() != null ? s.clues.left()[r] : 0;
                 int right = s.clues.right() != null ? s.clues.right()[r] : 0;
                 if (left > 0 && PuzzleGeneratorService.countVisible(s.board[r]) != left) {
-                    return "row " + (r + 1) + " fails left tower clue " + left + ".";
+                    return new ConsistencyViolation(
+                            "row " + (r + 1) + " fails left tower clue " + left + ".",
+                            "checkLocalConsistencyReason",
+                            LINE_CONSISTENT_TOWER
+                    );
                 }
                 if (right > 0 && PuzzleGeneratorService.countVisibleReversed(s.board[r]) != right) {
-                    return "row " + (r + 1) + " fails right tower clue " + right + ".";
+                    return new ConsistencyViolation(
+                            "row " + (r + 1) + " fails right tower clue " + right + ".",
+                            "checkLocalConsistencyReason",
+                            LINE_CONSISTENT_TOWER
+                    );
                 }
             }
             if (s.colFilled[c] == s.n) {
@@ -179,10 +232,18 @@ public class BacktrackingSolver {
                 int[] col = new int[s.n];
                 for (int i = 0; i < s.n; i++) col[i] = s.board[i][c];
                 if (top > 0 && PuzzleGeneratorService.countVisible(col) != top) {
-                    return "column " + (c + 1) + " fails top tower clue " + top + ".";
+                    return new ConsistencyViolation(
+                            "column " + (c + 1) + " fails top tower clue " + top + ".",
+                            "checkLocalConsistencyReason",
+                            LINE_CONSISTENT_TOWER
+                    );
                 }
                 if (bottom > 0 && PuzzleGeneratorService.countVisibleReversed(col) != bottom) {
-                    return "column " + (c + 1) + " fails bottom tower clue " + bottom + ".";
+                    return new ConsistencyViolation(
+                            "column " + (c + 1) + " fails bottom tower clue " + bottom + ".",
+                            "checkLocalConsistencyReason",
+                            LINE_CONSISTENT_TOWER
+                    );
                 }
             }
         }
@@ -238,6 +299,9 @@ public class BacktrackingSolver {
         final List<BacktrackingTraceStep> trace;
         boolean traceTruncated = false;
         long nodesVisited = 0;
+        int nextNodeId = 1;
+        int lastAcceptedNodeId = 0;
+        int lastDepth = 0;
 
         State(PuzzlePublicConfig config, int maxTraceSteps) {
             this.n = config.gridSize();
@@ -272,13 +336,45 @@ public class BacktrackingSolver {
             }
         }
 
-        void record(TraceAction action, int r, int c, int v, String reason) {
+        int allocateNodeId() {
+            return nextNodeId++;
+        }
+
+        void record(
+                TraceAction action,
+                int r,
+                int c,
+                int v,
+                String reason,
+                String eventType,
+                String methodName,
+                int lineNumber,
+                Integer nodeId,
+                Integer parentNodeId,
+                int depth,
+                String branchStatus
+        ) {
             if (trace == null || maxTraceSteps <= 0) return;
             if (trace.size() >= maxTraceSteps) {
                 traceTruncated = true;
                 return;
             }
-            trace.add(new BacktrackingTraceStep(trace.size(), action, r, c, v, reason, copyBoard()));
+            trace.add(new BacktrackingTraceStep(
+                    trace.size(),
+                    action,
+                    r,
+                    c,
+                    v,
+                    reason,
+                    copyBoard(),
+                    eventType,
+                    methodName,
+                    lineNumber,
+                    nodeId,
+                    parentNodeId,
+                    depth,
+                    branchStatus
+            ));
         }
 
         void place(int r, int c, int v) {
