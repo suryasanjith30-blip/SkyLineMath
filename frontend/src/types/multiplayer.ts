@@ -189,3 +189,85 @@ export interface CreateRoomPayload {
   timerEnabled: boolean;
   timerDurationMinutes: number | null;
 }
+
+export type BacktrackingTraceAction =
+  | 'TEST_CANDIDATE'
+  | 'PLACE_ACCEPTED'
+  | 'REJECT_CONSTRAINT'
+  | 'BACKTRACK_REMOVE'
+  | 'SOLUTION_FOUND';
+
+export interface BacktrackingTraceStep {
+  stepIndex: number;
+  action: BacktrackingTraceAction;
+  row: number;
+  col: number;
+  value: number;
+  reason: string;
+  boardSnapshot: number[][];
+}
+
+export interface BacktrackingTraceResponse {
+  solved: boolean;
+  board: number[][] | null;
+  nodesVisited: number;
+  elapsedMs: number;
+  traceTruncated: boolean;
+  steps: BacktrackingTraceStep[];
+}
+
+export type BranchBoundTraceAction =
+  | 'DOMAIN_REDUCTION'
+  | 'MRV_SELECT'
+  | 'BRANCH_ASSIGN'
+  | 'PRUNE_BOUND'
+  | 'SOLUTION_FOUND';
+
+export type BoundSource =
+  | 'LATIN_ROW_COL'
+  | 'CAGE_BOUND'
+  | 'TOWER_BOUND'
+  | 'NAKED_SINGLE'
+  | 'MRV_BRANCH';
+
+export interface EliminatedCandidateDto {
+  row: number;
+  col: number;
+  values: number[];
+  source: BoundSource;
+}
+
+export interface BranchBoundPlacementStep {
+  row: number;
+  col: number;
+  value: number;
+}
+
+export interface BranchBoundTraceStep {
+  stepIndex: number;
+  action: BranchBoundTraceAction;
+  row: number;
+  col: number;
+  value: number;
+  source: BoundSource;
+  eliminated: EliminatedCandidateDto[];
+  reason: string;
+  boardSnapshot: number[][];
+  domainsSnapshot: number[][];
+}
+
+export interface BranchBoundTraceResponse {
+  solved: boolean;
+  board: number[][] | null;
+  solutionPath: BranchBoundPlacementStep[];
+  nodesExplored: number;
+  prunedBranches: number;
+  elapsedMs: number;
+  traceTruncated: boolean;
+  traceSteps: BranchBoundTraceStep[];
+}
+
+export interface SolverComparisonResponse {
+  backtracking: BacktrackingTraceResponse;
+  branchBound: BranchBoundTraceResponse;
+}

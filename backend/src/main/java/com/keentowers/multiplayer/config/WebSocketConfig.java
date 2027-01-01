@@ -35,7 +35,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registry.addEndpoint("/ws")
                 .setAllowedOriginPatterns(patterns)
                 .withSockJS();
-        registry.addEndpoint("/ws")
+        registry.addEndpoint("/ws-native")
                 .setAllowedOriginPatterns(patterns);
     }
 

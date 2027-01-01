@@ -162,6 +162,12 @@ export const OnlineMultiplayerFlow: React.FC<OnlineMultiplayerFlowProps> = ({ on
       onConnected: () => {
         setWsConnected(true);
         setErrorMsg('');
+        void multiplayerApi
+          .reconnectAndSync(session.roomCode, session.playerToken)
+          .then(applyPrivateSync)
+          .catch(() => {
+            // ignore transient sync failure during room teardown
+          });
       },
       onDisconnected: () => {
         setWsConnected(false);
@@ -270,7 +276,19 @@ export const OnlineMultiplayerFlow: React.FC<OnlineMultiplayerFlowProps> = ({ on
       stompRef.current = null;
       setWsConnected(false);
     };
-  }, [step, session, enterJoinedRoom]);
+  }, [step, session, enterJoinedRoom, applyPrivateSync]);
+
+  // Fallback waiting-room sync if WebSocket is still connecting/reconnecting
+  useEffect(() => {
+    if (step !== 'ROOM' || !session || wsConnected || room?.status !== 'WAITING') return;
+    const id = window.setInterval(() => {
+      void multiplayerApi
+        .reconnectAndSync(session.roomCode, session.playerToken)
+        .then(applyPrivateSync)
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [step, session, wsConnected, room?.status, applyPrivateSync]);
 
   // Smooth local clock display synchronized to server TIMER_SYNC
   useEffect(() => {
@@ -537,33 +555,53 @@ export const OnlineMultiplayerFlow: React.FC<OnlineMultiplayerFlowProps> = ({ on
           <div className="lobby-card">
             <h3>Create Private Room</h3>
             <div className="form-grid">
-              <label>
-                Game Type
-                <select value={gameType} onChange={(e) => setGameType(e.target.value as GameType)}>
-                  <option value="COMBINED">Combined (Keen + Towers)</option>
-                  <option value="KEEN">Keen (Math Cages)</option>
-                  <option value="TOWERS">Towers (Visibility Clues)</option>
-                </select>
-              </label>
+              <div className="setup-group">
+                <span className="field-label">Game Type</span>
+                <div className="segmented-row">
+                  {(['COMBINED', 'KEEN', 'TOWERS'] as GameType[]).map((gt) => (
+                    <button
+                      key={gt}
+                      type="button"
+                      className={`seg-btn ${gameType === gt ? 'active' : ''}`}
+                      onClick={() => setGameType(gt)}
+                    >
+                      {gt === 'COMBINED' ? 'Combined' : gt === 'KEEN' ? 'Keen' : 'Towers'}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-              <label>
-                Grid Size
-                <select value={gridSize} onChange={(e) => setGridSize(Number(e.target.value))}>
-                  <option value={4}>4 × 4</option>
-                  <option value={5}>5 × 5</option>
-                  <option value={6}>6 × 6</option>
-                  <option value={7}>7 × 7</option>
-                </select>
-              </label>
+              <div className="setup-group">
+                <span className="field-label">Grid Size</span>
+                <div className="segmented-row">
+                  {[4, 5, 6, 7].map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      className={`seg-btn ${gridSize === sz ? 'active' : ''}`}
+                      onClick={() => setGridSize(sz)}
+                    >
+                      {sz}×{sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-              <label>
-                Difficulty
-                <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
-                  <option value="EASY">Easy</option>
-                  <option value="MEDIUM">Medium</option>
-                  <option value="HARD">Hard</option>
-                </select>
-              </label>
+              <div className="setup-group">
+                <span className="field-label">Difficulty</span>
+                <div className="segmented-row">
+                  {(['EASY', 'MEDIUM', 'HARD'] as Difficulty[]).map((df) => (
+                    <button
+                      key={df}
+                      type="button"
+                      className={`seg-btn ${difficulty === df ? 'active' : ''}`}
+                      onClick={() => setDifficulty(df)}
+                    >
+                      {df === 'EASY' ? 'Easy' : df === 'MEDIUM' ? 'Medium' : 'Hard'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <button
               type="button"
@@ -798,7 +836,7 @@ export const OnlineMultiplayerFlow: React.FC<OnlineMultiplayerFlowProps> = ({ on
       {/* LIVE MATCH BOARD + OPPONENT PROGRESS (NO PRIVATE VALUES EXPOSED) */}
       {puzzle && (room?.status === 'IN_PROGRESS' || result) && (
         <div className="online-match-layout">
-          <div className="match-main-board">
+          <div className="board-card match-main-board">
             <div className="live-telemetry-row">
               <div className="telemetry-card mine">
                 <div className="telemetry-head">

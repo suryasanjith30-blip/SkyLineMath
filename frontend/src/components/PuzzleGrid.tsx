@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { SolverCellVisualState } from '../hooks/useSolverVisualizer';
 import { CageDto, CellCoord, PuzzlePublicConfig } from '../types/multiplayer';
 
 interface PuzzleGridProps {
@@ -7,6 +8,10 @@ interface PuzzleGridProps {
   selectedCell: CellCoord | null;
   errorCells: CellCoord[];
   disabled?: boolean;
+  solverActive?: boolean;
+  solverCellStates?: Map<string, SolverCellVisualState>;
+  solverCandidateMasks?: number[][] | null;
+  eliminatedCandidates?: Map<string, number[]>;
   onSelectCell: (coord: CellCoord) => void;
   onChangeCell: (row: number, col: number, value: number) => void;
 }
@@ -19,12 +24,24 @@ const OP_SYMBOL: Record<string, string> = {
   NONE: '',
 };
 
+const SOLVER_CLASS: Record<SolverCellVisualState, string> = {
+  TESTING: 'cell-solver-testing',
+  ACCEPTED: 'cell-solver-accepted',
+  REJECTED: 'cell-solver-rejected',
+  MRV: 'cell-solver-mrv',
+  PRUNED: 'cell-solver-pruned',
+};
+
 export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
   puzzle,
   board,
   selectedCell,
   errorCells,
   disabled = false,
+  solverActive = false,
+  solverCellStates,
+  solverCandidateMasks,
+  eliminatedCandidates,
   onSelectCell,
   onChangeCell,
 }) => {
@@ -33,11 +50,12 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
   const showCages = (puzzle.gameType === 'KEEN' || puzzle.gameType === 'COMBINED') && puzzle.cages?.length > 0;
 
   const cageLookup = React.useMemo(() => {
-    const map = new Map<string, { cage: CageDto; isLabelCell: boolean }>();
+    const map = new Map<string, { cage: CageDto; isLabelCell: boolean; tintIdx: number }>();
     if (!showCages) return map;
     for (const cage of puzzle.cages) {
+      const tintIdx = cage.id % 4;
       cage.cells.forEach((cell, idx) => {
-        map.set(`${cell.row},${cell.col}`, { cage, isLabelCell: idx === 0 });
+        map.set(`${cell.row},${cell.col}`, { cage, isLabelCell: idx === 0, tintIdx });
       });
     }
     return map;
@@ -80,16 +98,19 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
     const current = cageLookup.get(`${r},${c}`)?.cage.id;
     const same = (nr: number, nc: number) => cageLookup.get(`${nr},${nc}`)?.cage.id === current;
     return {
-      borderTopWidth: r === 0 || !same(r - 1, c) ? '2.5px' : '1px',
-      borderBottomWidth: r === n - 1 || !same(r + 1, c) ? '2.5px' : '1px',
-      borderLeftWidth: c === 0 || !same(r, c - 1) ? '2.5px' : '1px',
-      borderRightWidth: c === n - 1 || !same(r, c + 1) ? '2.5px' : '1px',
-      borderTopColor: r === 0 || !same(r - 1, c) ? '#94a3b8' : '#334155',
-      borderBottomColor: r === n - 1 || !same(r + 1, c) ? '#94a3b8' : '#334155',
-      borderLeftColor: c === 0 || !same(r, c - 1) ? '#94a3b8' : '#334155',
-      borderRightColor: c === n - 1 || !same(r, c + 1) ? '#94a3b8' : '#334155',
+      borderTopWidth: r === 0 || !same(r - 1, c) ? '2px' : '1px',
+      borderBottomWidth: r === n - 1 || !same(r + 1, c) ? '2px' : '1px',
+      borderLeftWidth: c === 0 || !same(r, c - 1) ? '2px' : '1px',
+      borderRightWidth: c === n - 1 || !same(r, c + 1) ? '2px' : '1px',
+      borderTopColor: r === 0 || !same(r - 1, c) ? 'var(--cage-wall)' : 'var(--cage-inner)',
+      borderBottomColor: r === n - 1 || !same(r + 1, c) ? 'var(--cage-wall)' : 'var(--cage-inner)',
+      borderLeftColor: c === 0 || !same(r, c - 1) ? 'var(--cage-wall)' : 'var(--cage-inner)',
+      borderRightColor: c === n - 1 || !same(r, c + 1) ? 'var(--cage-wall)' : 'var(--cage-inner)',
     };
   };
+
+  const renderClue = (val: number) =>
+    val > 0 ? <span className="tower-clue-pill">{val}</span> : null;
 
   return (
     <div className="puzzle-grid-wrapper">
@@ -97,8 +118,8 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
         className="puzzle-board-frame"
         style={{
           gridTemplateColumns: showTowers
-            ? `32px repeat(${n}, minmax(44px, 58px)) 32px`
-            : `repeat(${n}, minmax(44px, 58px))`,
+            ? `34px repeat(${n}, minmax(50px, 62px)) 34px`
+            : `repeat(${n}, minmax(50px, 62px))`,
         }}
       >
         {showTowers && (
@@ -106,7 +127,7 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
             <div className="clue-corner" />
             {puzzle.towerClues!.top.map((clue, c) => (
               <div key={`top-${c}`} className="tower-clue">
-                {clue > 0 ? clue : ''}
+                {renderClue(clue)}
               </div>
             ))}
             <div className="clue-corner" />
@@ -116,15 +137,22 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
         {Array.from({ length: n }, (_, r) => (
           <React.Fragment key={`row-${r}`}>
             {showTowers && (
-              <div className="tower-clue">{puzzle.towerClues!.left[r] > 0 ? puzzle.towerClues!.left[r] : ''}</div>
+              <div className="tower-clue">{renderClue(puzzle.towerClues!.left[r])}</div>
             )}
 
             {Array.from({ length: n }, (__, c) => {
               const val = board[r]?.[c] ?? 0;
               const isGiven = puzzle.initialGrid[r][c] !== 0;
               const isSelected = selectedCell?.row === r && selectedCell?.col === c;
+              const isPeer = !isSelected && selectedCell !== null && (selectedCell.row === r || selectedCell.col === c);
+              const selectedVal = selectedCell ? (board[selectedCell.row]?.[selectedCell.col] ?? 0) : 0;
+              const isSameVal = !isSelected && selectedVal > 0 && val === selectedVal;
               const isError = errorSet.has(`${r},${c}`);
               const cageMeta = cageLookup.get(`${r},${c}`);
+              const cellKey = `${r},${c}`;
+              const solverState = solverCellStates?.get(cellKey);
+              const candidateMask = solverCandidateMasks?.[r]?.[c] ?? 0;
+              const eliminatedList = eliminatedCandidates?.get(cellKey) ?? [];
 
               return (
                 <button
@@ -135,9 +163,14 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
                   style={getCageBorders(r, c)}
                   className={[
                     'puzzle-cell',
+                    cageMeta ? `cage-tint-${cageMeta.tintIdx}` : '',
+                    isPeer ? 'cell-peer' : '',
+                    isSameVal ? 'cell-same-val' : '',
                     isGiven ? 'cell-given' : '',
+                    !isGiven && solverActive && val > 0 ? 'cell-solver-value' : '',
                     isSelected ? 'cell-selected' : '',
                     isError ? 'cell-error' : '',
+                    solverState ? SOLVER_CLASS[solverState] : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -148,15 +181,34 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
                       {OP_SYMBOL[cageMeta.cage.operation] ?? ''}
                     </span>
                   )}
-                  <span className="cell-value">{val > 0 ? val : ''}</span>
+
+                  {val > 0 ? (
+                    <span className="cell-value">{val}</span>
+                  ) : solverActive && candidateMask > 0 ? (
+                    <span className="cell-candidates-grid" aria-label="Candidate values">
+                      {Array.from({ length: n }, (_, idx) => idx + 1).map((d) => {
+                        const allowed = (candidateMask & (1 << d)) !== 0;
+                        const wasEliminated = eliminatedList.includes(d);
+                        if (!allowed && !wasEliminated) return null;
+                        return (
+                          <span
+                            key={d}
+                            className={wasEliminated ? 'candidate-eliminated' : 'candidate-active'}
+                          >
+                            {d}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  ) : (
+                    <span className="cell-value" />
+                  )}
                 </button>
               );
             })}
 
             {showTowers && (
-              <div className="tower-clue">
-                {puzzle.towerClues!.right[r] > 0 ? puzzle.towerClues!.right[r] : ''}
-              </div>
+              <div className="tower-clue">{renderClue(puzzle.towerClues!.right[r])}</div>
             )}
           </React.Fragment>
         ))}
@@ -166,7 +218,7 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
             <div className="clue-corner" />
             {puzzle.towerClues!.bottom.map((clue, c) => (
               <div key={`bot-${c}`} className="tower-clue">
-                {clue > 0 ? clue : ''}
+                {renderClue(clue)}
               </div>
             ))}
             <div className="clue-corner" />
@@ -195,6 +247,7 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
           Clear
         </button>
       </div>
+      <span className="keyboard-hint">Tip: Click any cell and type 1–{n}, Backspace to clear, or Arrow keys to navigate.</span>
     </div>
   );
 };

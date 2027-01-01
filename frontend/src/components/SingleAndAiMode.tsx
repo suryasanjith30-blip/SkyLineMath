@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, CheckCircle2, Clock, Lightbulb, RotateCcw, Trophy, Undo2, User } from 'lucide-react';
+import { useSolverVisualizer } from '../hooks/useSolverVisualizer';
+import { multiplayerApi } from '../services/multiplayerApi';
+import { solveWithBranchAndBound } from '../solvers/branch-bound';
 import { CellCoord, Difficulty, GameType, PuzzlePublicConfig, TimerConfig } from '../types/multiplayer';
-import { solveWithBranchAndBound, BranchBoundSolveResult } from '../solvers/branch-bound';
-import { solveWithBacktracking } from '../solvers/backtracking';
 import {
   generateLocalPuzzle,
   LocalValidationResult,
   validateLocalBoard,
 } from '../utils/puzzleLocalEngine';
 import { PuzzleGrid } from './PuzzleGrid';
+import { SolverVisualizerPanel } from './SolverVisualizerPanel';
 import { TowerMap3D } from './TowerMap3D';
 
 interface SingleAndAiModeProps {
@@ -56,21 +58,49 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
     timerConfig.timerEnabled && timerConfig.durationMinutes ? timerConfig.durationMinutes * 60 : null
   );
   const [aiProgress, setAiProgress] = useState<number>(0);
-  const [aiSolverStats, setAiSolverStats] = useState<BranchBoundSolveResult | null>(null);
+  const [aiSolverStats, setAiSolverStats] = useState<{
+    nodesExplored: number;
+    prunedBranches: number;
+    elapsedMs: number;
+    source: 'backend' | 'local';
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('Independent game clock active.');
   const [finishedBanner, setFinishedBanner] = useState<string | null>(null);
+
+  const visualizer = useSolverVisualizer(puzzle.config);
 
   useEffect(() => {
     if (mode !== 'VS_AI') {
       setAiSolverStats(null);
       return;
     }
-    const bnbResult = solveWithBranchAndBound(puzzle.config);
-    setAiSolverStats(bnbResult);
-    // Warm sanity check with backtracking in small grids
-    if (puzzle.config.gridSize <= 5 && !bnbResult.solved) {
-      solveWithBacktracking(puzzle.config);
-    }
+    let cancelled = false;
+    void multiplayerApi
+      .solveBranchBound(puzzle.config, 1)
+      .then((res) => {
+        if (!cancelled) {
+          setAiSolverStats({
+            nodesExplored: res.nodesExplored,
+            prunedBranches: res.prunedBranches,
+            elapsedMs: res.elapsedMs,
+            source: 'backend',
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          const localRes = solveWithBranchAndBound(puzzle.config);
+          setAiSolverStats({
+            nodesExplored: localRes.nodesExplored,
+            prunedBranches: localRes.prunedBranches,
+            elapsedMs: localRes.elapsedMs,
+            source: 'local',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [mode, puzzle]);
 
   useEffect(() => {
@@ -211,7 +241,7 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
       {mode === 'VS_AI' && (
         <div className="opponent-strip">
           <span>
-            <Bot size={16} /> AI Opponent (Branch-and-Bound:{' '}
+            <Bot size={16} /> AI Opponent (Branch-and-Bound{aiSolverStats ? ` [${aiSolverStats.source}]` : ''}:{' '}
             {aiSolverStats
               ? `${aiSolverStats.nodesExplored} nodes, ${aiSolverStats.prunedBranches} pruned in ${aiSolverStats.elapsedMs}ms`
               : 'solving...'}
@@ -231,10 +261,14 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
           </div>
           <PuzzleGrid
             puzzle={puzzle.config}
-            board={board}
-            selectedCell={selectedCell}
-            errorCells={validation.errorCells}
-            disabled={Boolean(finishedBanner)}
+            board={visualizer.visualSnapshot.displayBoard ?? board}
+            selectedCell={visualizer.visualSnapshot.selectedCell ?? selectedCell}
+            errorCells={visualizer.visualSnapshot.isActive ? [] : validation.errorCells}
+            disabled={Boolean(finishedBanner) || visualizer.visualSnapshot.isActive}
+            solverActive={visualizer.visualSnapshot.isActive}
+            solverCellStates={visualizer.visualSnapshot.cellStates}
+            solverCandidateMasks={visualizer.visualSnapshot.candidateMasks}
+            eliminatedCandidates={visualizer.visualSnapshot.eliminatedCandidates}
             onSelectCell={setSelectedCell}
             onChangeCell={applyCell}
           />
@@ -242,7 +276,7 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
             <button
               type="button"
               className="btn-secondary"
-              disabled={Boolean(finishedBanner) || undoStack.length === 0}
+              disabled={Boolean(finishedBanner) || visualizer.visualSnapshot.isActive || undoStack.length === 0}
               onClick={handleUndo}
             >
               <Undo2 size={15} /> Undo
@@ -250,7 +284,7 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
             <button
               type="button"
               className="btn-secondary"
-              disabled={Boolean(finishedBanner)}
+              disabled={Boolean(finishedBanner) || visualizer.visualSnapshot.isActive}
               onClick={handleHint}
             >
               <Lightbulb size={15} /> Hint ({hintsUsed})
@@ -258,19 +292,46 @@ export const SingleAndAiMode: React.FC<SingleAndAiModeProps> = ({
           </div>
           <div className={`validation-banner ${validation.errorCount > 0 ? 'has-errors' : ''}`}>
             <CheckCircle2 size={16} />
-            <span>{statusMessage}</span>
+            <span>
+              {visualizer.visualSnapshot.isActive
+                ? 'Solver playback active — click Reset in the Solver Visualizer to resume manual play.'
+                : statusMessage}
+            </span>
           </div>
         </div>
 
         <TowerMap3D
-          board={board}
+          board={visualizer.visualSnapshot.displayBoard ?? board}
           initialGrid={puzzle.config.initialGrid}
           gridSize={puzzle.config.gridSize}
-          selectedCell={selectedCell}
-          errorCells={validation.errorCells}
+          selectedCell={visualizer.visualSnapshot.selectedCell ?? selectedCell}
+          errorCells={visualizer.visualSnapshot.isActive ? [] : validation.errorCells}
           title="Your 3D Building Map"
         />
       </div>
+
+      <SolverVisualizerPanel
+        algorithm={visualizer.algorithm}
+        status={visualizer.status}
+        speedMs={visualizer.speedMs}
+        showCandidates={visualizer.showCandidates}
+        errorMsg={visualizer.errorMsg}
+        btTrace={visualizer.btTrace}
+        bnbTrace={visualizer.bnbTrace}
+        comparison={visualizer.comparison}
+        comparing={visualizer.comparing}
+        visualSnapshot={visualizer.visualSnapshot}
+        onSelectAlgorithm={visualizer.selectAlgorithm}
+        onSetSpeedMs={visualizer.setSpeedMs}
+        onToggleCandidates={visualizer.setShowCandidates}
+        onStart={() => void visualizer.start()}
+        onPause={visualizer.pause}
+        onResume={visualizer.resume}
+        onNextStep={() => void visualizer.nextStep()}
+        onPrevStep={visualizer.prevStep}
+        onReset={visualizer.reset}
+        onCompare={() => void visualizer.runComparison()}
+      />
     </div>
   );
 };

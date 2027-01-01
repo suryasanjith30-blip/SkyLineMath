@@ -1,10 +1,14 @@
 import {
+  BacktrackingTraceResponse,
+  BranchBoundTraceResponse,
   CreateRoomPayload,
   MatchResultDto,
   MoveFeedbackPayload,
   PrivateBoardSyncPayload,
+  PuzzlePublicConfig,
   RoomJoinedResponse,
   RoomSnapshotDto,
+  SolverComparisonResponse,
 } from '../types/multiplayer';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
@@ -120,5 +124,26 @@ export const multiplayerApi = {
 
   getMatchHistory(limit = 20): Promise<MatchResultDto[]> {
     return requestJson<MatchResultDto[]>(`/api/multiplayer/history?limit=${limit}`);
+  },
+
+  solveBacktracking(puzzle: PuzzlePublicConfig, maxTraceSteps = 1500): Promise<BacktrackingTraceResponse> {
+    return requestJson<BacktrackingTraceResponse>('/api/solvers/backtracking', {
+      method: 'POST',
+      body: JSON.stringify({ puzzle, maxTraceSteps }),
+    });
+  },
+
+  solveBranchBound(puzzle: PuzzlePublicConfig, maxTraceSteps = 1500): Promise<BranchBoundTraceResponse> {
+    return requestJson<BranchBoundTraceResponse>('/api/solvers/branch-bound', {
+      method: 'POST',
+      body: JSON.stringify({ puzzle, maxTraceSteps }),
+    });
+  },
+
+  compareSolvers(puzzle: PuzzlePublicConfig, maxTraceSteps = 1500): Promise<SolverComparisonResponse> {
+    return requestJson<SolverComparisonResponse>('/api/solvers/compare', {
+      method: 'POST',
+      body: JSON.stringify({ puzzle, maxTraceSteps }),
+    });
   },
 };

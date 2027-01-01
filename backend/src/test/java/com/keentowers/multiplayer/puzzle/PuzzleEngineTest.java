@@ -64,4 +64,21 @@ class PuzzleEngineTest {
         assertThat(bnb.solved()).isTrue();
         assertThat(validator.validate(puzzle.publicConfig(), puzzle.solution(), bnb.board()).validCompleted()).isTrue();
     }
+
+    @Test
+    void solversRecordAuthenticStepTraces() {
+        GeneratedPuzzle puzzle = generator.generateWithSeed(GameType.COMBINED, 4, Difficulty.HARD, 424242L);
+
+        BacktrackingSolver.SolveTraceOutcome btTrace = backtrackingSolver.solveWithTrace(puzzle.publicConfig(), 1500);
+        assertThat(btTrace.solved()).isTrue();
+        assertThat(btTrace.steps()).isNotEmpty();
+        assertThat(btTrace.steps().get(btTrace.steps().size() - 1).action())
+                .isEqualTo(BacktrackingSolver.TraceAction.SOLUTION_FOUND);
+
+        BranchBoundSolver.BranchBoundTraceOutcome bnbTrace = branchBoundSolver.solveWithTrace(puzzle.publicConfig(), 1500);
+        assertThat(bnbTrace.solved()).isTrue();
+        assertThat(bnbTrace.traceSteps()).isNotEmpty();
+        assertThat(bnbTrace.traceSteps().get(bnbTrace.traceSteps().size() - 1).action())
+                .isEqualTo(BranchBoundSolver.TraceAction.SOLUTION_FOUND);
+    }
 }
