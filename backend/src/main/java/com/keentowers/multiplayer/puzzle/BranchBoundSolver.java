@@ -17,11 +17,27 @@ public class BranchBoundSolver {
 
     public static final int DEFAULT_MAX_TRACE_STEPS = 1500;
 
+    // Exact 1-based line numbers in this source file for synchronized code highlighting
+    private static final int LINE_BB_SOLVED = 162;
+    private static final int LINE_BB_PROPAGATE_CALL = 192;
+    private static final int LINE_BB_MRV_SELECT = 205;
+    private static final int LINE_BB_BRANCH_ASSIGN = 242;
+    private static final int LINE_BB_BACKTRACK = 264;
+    private static final int LINE_PROP_LATIN = 297;
+    private static final int LINE_PROP_NAKED_SINGLE = 340;
+    private static final int LINE_PROP_CAGE_LOOP = 371;
+    private static final int LINE_CAGE_BOUNDS = 390;
+    private static final int LINE_CAGE_ADD_PRUNE = 471;
+    private static final int LINE_CAGE_MUL_PRUNE = 507;
+    private static final int LINE_TOWER_BOUNDS = 587;
+    private static final int LINE_PREFIX_BOUND = 699;
+
     public enum TraceAction {
         DOMAIN_REDUCTION,
         MRV_SELECT,
         BRANCH_ASSIGN,
         PRUNE_BOUND,
+        BACKTRACK,
         SOLUTION_FOUND
     }
 
@@ -54,7 +70,16 @@ public class BranchBoundSolver {
             List<EliminatedCandidate> eliminated,
             String reason,
             int[][] boardSnapshot,
-            int[][] domainsSnapshot
+            int[][] domainsSnapshot,
+            String eventType,
+            String methodName,
+            int lineNumber,
+            Integer nodeId,
+            Integer parentNodeId,
+            int depth,
+            String branchStatus,
+            List<Integer> currentDomain,
+            List<Integer> previousDomain
     ) {
     }
 
@@ -126,11 +151,18 @@ public class BranchBoundSolver {
         }
 
         Metrics metrics = new Metrics(maxTraceSteps);
+        metrics.record(TraceAction.DOMAIN_REDUCTION, -1, -1, 0, BoundSource.MRV_BRANCH, List.of(),
+                "Initialized Root node with initial puzzle clues and candidate domains {1.." + n + "}.",
+                board, domains, "ROOT_CREATED", "propagateAndSearch", LINE_BB_PROPAGATE_CALL,
+                0, null, 0, "EXPLORING", List.of(), List.of());
+
         List<PlacementStep> steps = new ArrayList<>();
-        boolean ok = propagateAndSearch(config, cageByCell, board, domains, steps, metrics);
+        boolean ok = propagateAndSearch(config, cageByCell, board, domains, steps, metrics, 0, null, 0);
         if (ok) {
             metrics.record(TraceAction.SOLUTION_FOUND, -1, -1, 0, BoundSource.MRV_BRANCH, List.of(),
-                    "Branch-and-Bound completed a valid solution.", board, domains);
+                    "Branch-and-Bound completed a valid solution!",
+                    board, domains, "SOLUTION_FOUND", "propagateAndSearch", LINE_BB_SOLVED,
+                    metrics.lastSolvedNodeId, null, metrics.lastSolvedDepth, "SOLUTION_PATH", List.of(), List.of());
         }
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         return new BranchBoundTraceOutcome(
@@ -151,10 +183,14 @@ public class BranchBoundSolver {
             int[][] board,
             int[][] domains,
             List<PlacementStep> steps,
-            Metrics metrics
+            Metrics metrics,
+            int entryNodeId,
+            Integer entryParentId,
+            int entryDepth
     ) {
         int n = config.gridSize();
-        if (!propagateBounds(config, cageByCell, board, domains, metrics)) {
+        NodeCursor cursor = new NodeCursor(entryNodeId, entryParentId, entryDepth);
+        if (!propagateBounds(config, cageByCell, board, domains, metrics, cursor)) {
             metrics.prunedBranches++;
             return false;
         }
@@ -170,8 +206,9 @@ public class BranchBoundSolver {
                     if (count == 0) {
                         metrics.prunedBranches++;
                         metrics.record(TraceAction.PRUNE_BOUND, r, c, 0, BoundSource.MRV_BRANCH, List.of(),
-                                "Pruned branch: cell (" + (r + 1) + "," + (c + 1) + ") has 0 remaining candidates.",
-                                board, domains);
+                                "Pruned branch: cell [" + (r + 1) + "][" + (c + 1) + "] has 0 remaining candidates.",
+                                board, domains, "BRANCH_PRUNED", "propagateAndSearch", LINE_BB_MRV_SELECT,
+                                cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                         return false;
                     }
                     if (count < bestCount) {
@@ -184,18 +221,24 @@ public class BranchBoundSolver {
         }
 
         if (bestR == -1) {
+            metrics.lastSolvedNodeId = cursor.nodeId;
+            metrics.lastSolvedDepth = cursor.depth;
             return true; // All cells assigned and bounded constraints satisfied
         }
 
+        List<Integer> mrvCands = maskValues(domains[bestR][bestC], n);
         metrics.record(TraceAction.MRV_SELECT, bestR, bestC, 0, BoundSource.MRV_BRANCH, List.of(),
-                "MRV selected (" + (bestR + 1) + "," + (bestC + 1) + ") with " + bestCount
-                        + " candidate(s): " + formatMask(domains[bestR][bestC], n) + ".",
-                board, domains);
+                "MRV selected cell [" + (bestR + 1) + "][" + (bestC + 1) + "] with " + bestCount
+                        + " remaining candidate(s): " + formatMask(domains[bestR][bestC], n) + ".",
+                board, domains, "MRV_SELECTED", "propagateAndSearch", LINE_BB_MRV_SELECT,
+                cursor.nodeId, cursor.parentNodeId, cursor.depth, "EXPLORING", mrvCands, mrvCands);
 
         int mask = domains[bestR][bestC];
         for (int v = 1; v <= n; v++) {
             if ((mask & (1 << v)) == 0) continue;
 
+            int childNodeId = metrics.allocateNodeId();
+            int childDepth = cursor.depth + 1;
             metrics.nodesExplored++;
             int[][] nextBoard = copyGrid(board);
             int[][] nextDomains = copyGrid(domains);
@@ -204,10 +247,12 @@ public class BranchBoundSolver {
             steps.add(new PlacementStep(bestR, bestC, v));
 
             metrics.record(TraceAction.BRANCH_ASSIGN, bestR, bestC, v, BoundSource.MRV_BRANCH, List.of(),
-                    "Branching: assigning " + v + " to MRV cell (" + (bestR + 1) + "," + (bestC + 1) + ").",
-                    nextBoard, nextDomains);
+                    "Created child branch #" + childNodeId + ": assigning " + v + " to MRV cell ["
+                            + (bestR + 1) + "][" + (bestC + 1) + "].",
+                    nextBoard, nextDomains, "BRANCH_CREATED", "propagateAndSearch", LINE_BB_BRANCH_ASSIGN,
+                    childNodeId, cursor.nodeId, childDepth, "EXPLORING", List.of(v), mrvCands);
 
-            if (propagateAndSearch(config, cageByCell, nextBoard, nextDomains, steps, metrics)) {
+            if (propagateAndSearch(config, cageByCell, nextBoard, nextDomains, steps, metrics, childNodeId, cursor.nodeId, childDepth)) {
                 for (int r = 0; r < n; r++) {
                     System.arraycopy(nextBoard[r], 0, board[r], 0, n);
                 }
@@ -217,6 +262,11 @@ public class BranchBoundSolver {
                 return true;
             }
             steps.remove(steps.size() - 1);
+            metrics.record(TraceAction.BACKTRACK, bestR, bestC, v, BoundSource.MRV_BRANCH, List.of(),
+                    "Branch #" + childNodeId + " ([" + (bestR + 1) + "][" + (bestC + 1) + "] = " + v
+                            + ") failed. Returning to parent node to explore another candidate.",
+                    board, domains, "BACKTRACK", "propagateAndSearch", LINE_BB_BACKTRACK,
+                    childNodeId, cursor.nodeId, childDepth, "BACKTRACKED", List.of(), List.of(v));
         }
         return false;
     }
@@ -226,7 +276,8 @@ public class BranchBoundSolver {
             CageDto[][] cageByCell,
             int[][] board,
             int[][] domains,
-            Metrics metrics
+            Metrics metrics,
+            NodeCursor cursor
     ) {
         int n = config.gridSize();
         boolean changed = true;
@@ -245,7 +296,9 @@ public class BranchBoundSolver {
                             if (k != c) {
                                 if (board[r][k] == val) {
                                     metrics.record(TraceAction.PRUNE_BOUND, r, k, val, BoundSource.LATIN_ROW_COL, List.of(),
-                                            "Pruned: duplicate " + val + " in row " + (r + 1) + ".", board, domains);
+                                            "Pruned: duplicate " + val + " in row " + (r + 1) + ".",
+                                            board, domains, "BRANCH_PRUNED", "propagateBounds", LINE_PROP_LATIN,
+                                            cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                                     return false;
                                 }
                                 if ((domains[r][k] & bit) != 0) {
@@ -253,8 +306,9 @@ public class BranchBoundSolver {
                                     latinElims.add(new EliminatedCandidate(r, k, List.of(val), BoundSource.LATIN_ROW_COL));
                                     if (domains[r][k] == 0) {
                                         metrics.record(TraceAction.PRUNE_BOUND, r, k, 0, BoundSource.LATIN_ROW_COL, latinElims,
-                                                "Pruned: row uniqueness emptied domain at (" + (r + 1) + "," + (k + 1) + ").",
-                                                board, domains);
+                                                "Pruned: row uniqueness emptied domain at [" + (r + 1) + "][" + (k + 1) + "].",
+                                                board, domains, "BRANCH_PRUNED", "propagateBounds", LINE_PROP_LATIN,
+                                                cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of(val));
                                         return false;
                                     }
                                     changed = true;
@@ -263,7 +317,9 @@ public class BranchBoundSolver {
                             if (k != r) {
                                 if (board[k][c] == val) {
                                     metrics.record(TraceAction.PRUNE_BOUND, k, c, val, BoundSource.LATIN_ROW_COL, List.of(),
-                                            "Pruned: duplicate " + val + " in column " + (c + 1) + ".", board, domains);
+                                            "Pruned: duplicate " + val + " in column " + (c + 1) + ".",
+                                            board, domains, "BRANCH_PRUNED", "propagateBounds", LINE_PROP_LATIN,
+                                            cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                                     return false;
                                 }
                                 if ((domains[k][c] & bit) != 0) {
@@ -271,8 +327,9 @@ public class BranchBoundSolver {
                                     latinElims.add(new EliminatedCandidate(k, c, List.of(val), BoundSource.LATIN_ROW_COL));
                                     if (domains[k][c] == 0) {
                                         metrics.record(TraceAction.PRUNE_BOUND, k, c, 0, BoundSource.LATIN_ROW_COL, latinElims,
-                                                "Pruned: column uniqueness emptied domain at (" + (k + 1) + "," + (c + 1) + ").",
-                                                board, domains);
+                                                "Pruned: column uniqueness emptied domain at [" + (k + 1) + "][" + (c + 1) + "].",
+                                                board, domains, "BRANCH_PRUNED", "propagateBounds", LINE_PROP_LATIN,
+                                                cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of(val));
                                         return false;
                                     }
                                     changed = true;
@@ -283,22 +340,34 @@ public class BranchBoundSolver {
                         int val = Integer.numberOfTrailingZeros(domains[r][c]);
                         board[r][c] = val;
                         changed = true;
-                        metrics.record(TraceAction.DOMAIN_REDUCTION, r, c, val, BoundSource.NAKED_SINGLE, List.of(),
-                                "Forced naked single " + val + " at (" + (r + 1) + "," + (c + 1) + ").", board, domains);
+                        if (metrics.isTracing()) {
+                            int unitNodeId = metrics.allocateNodeId();
+                            int parent = cursor.nodeId;
+                            int nextDepth = cursor.depth + 1;
+                            cursor.parentNodeId = parent;
+                            cursor.nodeId = unitNodeId;
+                            cursor.depth = nextDepth;
+                            metrics.record(TraceAction.DOMAIN_REDUCTION, r, c, val, BoundSource.NAKED_SINGLE, List.of(),
+                                    "Unit propagation forced naked single " + val + " at [" + (r + 1) + "][" + (c + 1) + "].",
+                                    board, domains, "VALUE_ASSIGNED", "propagateBounds", LINE_PROP_NAKED_SINGLE,
+                                    unitNodeId, parent, nextDepth, "VALID_CANDIDATE", List.of(val), List.of(val));
+                        }
                     }
                 }
             }
             if (!latinElims.isEmpty()) {
-                metrics.record(TraceAction.DOMAIN_REDUCTION, -1, -1, 0, BoundSource.LATIN_ROW_COL, latinElims,
-                        "Latin row/column uniqueness eliminated " + latinElims.size() + " candidate(s).",
-                        board, domains);
+                EliminatedCandidate first = latinElims.get(0);
+                metrics.record(TraceAction.DOMAIN_REDUCTION, first.row(), first.col(), 0, BoundSource.LATIN_ROW_COL, latinElims,
+                        "Latin row/column uniqueness eliminated candidates across " + latinElims.size() + " cell(s).",
+                        board, domains, "CANDIDATE_ELIMINATED", "propagateBounds", LINE_PROP_LATIN,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "VALID_CANDIDATE", List.of(), List.of());
             }
 
             // 2. Cage arithmetic bounds (Branch-and-Bound feasibility & domain narrowing)
             if ((config.gameType() == GameType.KEEN || config.gameType() == GameType.COMBINED)
                     && config.cages() != null) {
                 for (CageDto cage : config.cages()) {
-                    int res = applyCageBounds(board, domains, cage, n, metrics);
+                    int res = applyCageBounds(board, domains, cage, n, metrics, cursor);
                     if (res < 0) return false;
                     if (res > 0) changed = true;
                 }
@@ -307,7 +376,7 @@ public class BranchBoundSolver {
             // 3. Tower visibility prefix & completion bounds
             if ((config.gameType() == GameType.TOWERS || config.gameType() == GameType.COMBINED)
                     && config.towerClues() != null) {
-                if (!checkTowerBounds(board, domains, n, config.towerClues(), metrics)) {
+                if (!checkTowerBounds(board, domains, n, config.towerClues(), metrics, cursor)) {
                     return false;
                 }
             }
@@ -318,7 +387,14 @@ public class BranchBoundSolver {
     /**
      * Returns -1 if infeasible (prune), 0 if unchanged, 1 if domains narrowed.
      */
-    private int applyCageBounds(int[][] board, int[][] domains, CageDto cage, int n, Metrics metrics) {
+    private int applyCageBounds(
+            int[][] board,
+            int[][] domains,
+            CageDto cage,
+            int n,
+            Metrics metrics,
+            NodeCursor cursor
+    ) {
         List<CellCoord> cells = cage.cells();
         List<CellCoord> empty = new ArrayList<>();
         int assignedSum = 0;
@@ -355,7 +431,8 @@ public class BranchBoundSolver {
                 CellCoord first = cells.get(0);
                 metrics.record(TraceAction.PRUNE_BOUND, first.row(), first.col(), 0, BoundSource.CAGE_BOUND, List.of(),
                         "Pruned by cage #" + cage.id() + " (" + target + " " + op + "): exact target unsatisfied.",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return -1;
             }
             return 0;
@@ -370,16 +447,19 @@ public class BranchBoundSolver {
             int needBit = 1 << target;
             if ((oldMask & needBit) == 0) {
                 metrics.record(TraceAction.PRUNE_BOUND, c.row(), c.col(), target, BoundSource.CAGE_BOUND, List.of(),
-                        "Pruned by cage #" + cage.id() + ": target " + target + " unavailable at ("
-                                + (c.row() + 1) + "," + (c.col() + 1) + ").", board, domains);
+                        "Pruned by cage #" + cage.id() + ": target " + target + " unavailable at ["
+                                + (c.row() + 1) + "][" + (c.col() + 1) + "].",
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), maskValues(oldMask, n));
                 return -1;
             }
             if (oldMask != needBit) {
                 domains[c.row()][c.col()] = needBit;
                 cageElims.add(new EliminatedCandidate(c.row(), c.col(), removedValues(oldMask, needBit, n), BoundSource.CAGE_BOUND));
                 metrics.record(TraceAction.DOMAIN_REDUCTION, c.row(), c.col(), 0, BoundSource.CAGE_BOUND, cageElims,
-                        "Cage #" + cage.id() + " fixed cell (" + (c.row() + 1) + "," + (c.col() + 1) + ") to " + target + ".",
-                        board, domains);
+                        "Cage #" + cage.id() + " narrowed cell [" + (c.row() + 1) + "][" + (c.col() + 1) + "] to {" + target + "}.",
+                        board, domains, "DOMAIN_REDUCED", "applyCageBounds", LINE_CAGE_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "VALID_CANDIDATE", List.of(target), maskValues(oldMask, n));
                 return 1;
             }
             return 0;
@@ -393,7 +473,8 @@ public class BranchBoundSolver {
                 metrics.record(TraceAction.PRUNE_BOUND, first.row(), first.col(), 0, BoundSource.CAGE_BOUND, List.of(),
                         "Pruned by cage #" + cage.id() + " ADD bound: target " + target
                                 + " outside achievable [" + minBound + ", " + maxBound + "].",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_ADD_PRUNE,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return -1;
             }
 
@@ -412,8 +493,9 @@ public class BranchBoundSolver {
                 }
                 if (newMask == 0) {
                     metrics.record(TraceAction.PRUNE_BOUND, c.row(), c.col(), 0, BoundSource.CAGE_BOUND, cageElims,
-                            "Pruned by cage #" + cage.id() + " ADD bound at (" + (c.row() + 1) + "," + (c.col() + 1) + ").",
-                            board, domains);
+                            "Pruned by cage #" + cage.id() + " ADD bound at [" + (c.row() + 1) + "][" + (c.col() + 1) + "].",
+                            board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_ADD_PRUNE,
+                            cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), maskValues(mask, n));
                     return -1;
                 }
                 if (newMask != mask) {
@@ -427,7 +509,8 @@ public class BranchBoundSolver {
                 metrics.record(TraceAction.PRUNE_BOUND, first.row(), first.col(), 0, BoundSource.CAGE_BOUND, List.of(),
                         "Pruned by cage #" + cage.id() + " MUL bound: partial product " + assignedProd
                                 + " does not divide target " + target + ".",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_MUL_PRUNE,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return -1;
             }
             int remTarget = target / assignedProd;
@@ -438,7 +521,8 @@ public class BranchBoundSolver {
                 metrics.record(TraceAction.PRUNE_BOUND, first.row(), first.col(), 0, BoundSource.CAGE_BOUND, List.of(),
                         "Pruned by cage #" + cage.id() + " MUL bound: remaining product " + remTarget
                                 + " exceeds max " + maxRemProd + ".",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_MUL_PRUNE,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return -1;
             }
 
@@ -452,8 +536,9 @@ public class BranchBoundSolver {
                 }
                 if (newMask == 0) {
                     metrics.record(TraceAction.PRUNE_BOUND, c.row(), c.col(), 0, BoundSource.CAGE_BOUND, cageElims,
-                            "Pruned by cage #" + cage.id() + " MUL divisor bound at (" + (c.row() + 1) + "," + (c.col() + 1) + ").",
-                            board, domains);
+                            "Pruned by cage #" + cage.id() + " MUL divisor bound at [" + (c.row() + 1) + "][" + (c.col() + 1) + "].",
+                            board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_MUL_PRUNE,
+                            cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), maskValues(mask, n));
                     return -1;
                 }
                 if (newMask != mask) {
@@ -476,8 +561,9 @@ public class BranchBoundSolver {
             }
             if (newMask == 0) {
                 metrics.record(TraceAction.PRUNE_BOUND, c.row(), c.col(), 0, BoundSource.CAGE_BOUND, List.of(),
-                        "Pruned by cage #" + cage.id() + " " + op + " bound at (" + (c.row() + 1) + "," + (c.col() + 1) + ").",
-                        board, domains);
+                        "Pruned by cage #" + cage.id() + " " + op + " bound at [" + (c.row() + 1) + "][" + (c.col() + 1) + "].",
+                        board, domains, "BRANCH_PRUNED", "applyCageBounds", LINE_CAGE_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), maskValues(mask, n));
                 return -1;
             }
             if (newMask != mask) {
@@ -490,17 +576,26 @@ public class BranchBoundSolver {
             EliminatedCandidate first = cageElims.get(0);
             metrics.record(TraceAction.DOMAIN_REDUCTION, first.row(), first.col(), 0, BoundSource.CAGE_BOUND, cageElims,
                     "Cage #" + cage.id() + " (" + target + " " + op + ") reduced domains in " + cageElims.size() + " cell(s).",
-                    board, domains);
+                    board, domains, "DOMAIN_REDUCED", "applyCageBounds", LINE_PROP_CAGE_LOOP,
+                    cursor.nodeId, cursor.parentNodeId, cursor.depth, "VALID_CANDIDATE",
+                    maskValues(domains[first.row()][first.col()], n), List.of());
             return 1;
         }
         return 0;
     }
 
-    private boolean checkTowerBounds(int[][] board, int[][] domains, int n, TowerCluesDto clues, Metrics metrics) {
+    private boolean checkTowerBounds(
+            int[][] board,
+            int[][] domains,
+            int n,
+            TowerCluesDto clues,
+            Metrics metrics,
+            NodeCursor cursor
+    ) {
         for (int r = 0; r < n; r++) {
             int[] row = board[r];
             int[] rowDom = domains[r];
-            if (!checkLineTowerBounds(row, rowDom, n, clues.left()[r], clues.right()[r], true, r, board, domains, metrics)) {
+            if (!checkLineTowerBounds(row, rowDom, n, clues.left()[r], clues.right()[r], true, r, board, domains, metrics, cursor)) {
                 return false;
             }
         }
@@ -511,7 +606,7 @@ public class BranchBoundSolver {
                 col[r] = board[r][c];
                 colDom[r] = domains[r][c];
             }
-            if (!checkLineTowerBounds(col, colDom, n, clues.top()[c], clues.bottom()[c], false, c, board, domains, metrics)) {
+            if (!checkLineTowerBounds(col, colDom, n, clues.top()[c], clues.bottom()[c], false, c, board, domains, metrics, cursor)) {
                 return false;
             }
         }
@@ -528,7 +623,8 @@ public class BranchBoundSolver {
             int lineIndex,
             int[][] board,
             int[][] domains,
-            Metrics metrics
+            Metrics metrics,
+            NodeCursor cursor
     ) {
         boolean full = true;
         for (int v : line) {
@@ -543,7 +639,8 @@ public class BranchBoundSolver {
                         BoundSource.TOWER_BOUND, List.of(),
                         "Pruned by tower " + (isRow ? "left" : "top") + " clue " + forwardClue
                                 + " on " + (isRow ? "row " : "column ") + (lineIndex + 1) + ".",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "checkTowerBounds", LINE_TOWER_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return false;
             }
             if (backwardClue > 0 && PuzzleGeneratorService.countVisibleReversed(line) != backwardClue) {
@@ -551,15 +648,16 @@ public class BranchBoundSolver {
                         BoundSource.TOWER_BOUND, List.of(),
                         "Pruned by tower " + (isRow ? "right" : "bottom") + " clue " + backwardClue
                                 + " on " + (isRow ? "row " : "column ") + (lineIndex + 1) + ".",
-                        board, domains);
+                        board, domains, "BRANCH_PRUNED", "checkTowerBounds", LINE_TOWER_BOUNDS,
+                        cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
                 return false;
             }
             return true;
         }
-        if (forwardClue > 0 && !checkDirectedPrefixBound(line, n, forwardClue, true, isRow, lineIndex, board, domains, metrics)) {
+        if (forwardClue > 0 && !checkDirectedPrefixBound(line, n, forwardClue, true, isRow, lineIndex, board, domains, metrics, cursor)) {
             return false;
         }
-        if (backwardClue > 0 && !checkDirectedPrefixBound(line, n, backwardClue, false, isRow, lineIndex, board, domains, metrics)) {
+        if (backwardClue > 0 && !checkDirectedPrefixBound(line, n, backwardClue, false, isRow, lineIndex, board, domains, metrics, cursor)) {
             return false;
         }
         return true;
@@ -574,7 +672,8 @@ public class BranchBoundSolver {
             int lineIndex,
             int[][] board,
             int[][] domains,
-            Metrics metrics
+            Metrics metrics,
+            NodeCursor cursor
     ) {
         int prefixVisible = 0;
         int maxPrefix = 0;
@@ -604,10 +703,19 @@ public class BranchBoundSolver {
             metrics.record(TraceAction.PRUNE_BOUND, focusR, focusC, 0, BoundSource.TOWER_BOUND, List.of(),
                     "Pruned by tower " + dir + " visibility bound (" + (isRow ? "row " : "col ") + (lineIndex + 1)
                             + "): clue " + clue + " outside achievable [" + minPossible + ", " + maxPossible + "].",
-                    board, domains);
+                    board, domains, "BRANCH_PRUNED", "checkDirectedPrefixBound", LINE_PREFIX_BOUND,
+                    cursor.nodeId, cursor.parentNodeId, cursor.depth, "PRUNED", List.of(), List.of());
             return false;
         }
         return true;
+    }
+
+    private static List<Integer> maskValues(int mask, int n) {
+        List<Integer> list = new ArrayList<>();
+        for (int v = 1; v <= n; v++) {
+            if ((mask & (1 << v)) != 0) list.add(v);
+        }
+        return list;
     }
 
     private static List<Integer> removedValues(int oldMask, int newMask, int n) {
@@ -638,16 +746,39 @@ public class BranchBoundSolver {
         return copy;
     }
 
+    private static final class NodeCursor {
+        int nodeId;
+        Integer parentNodeId;
+        int depth;
+
+        NodeCursor(int nodeId, Integer parentNodeId, int depth) {
+            this.nodeId = nodeId;
+            this.parentNodeId = parentNodeId;
+            this.depth = depth;
+        }
+    }
+
     private static final class Metrics {
         final int maxTraceSteps;
         final List<BranchBoundTraceStep> trace;
         long nodesExplored = 0;
         long prunedBranches = 0;
         boolean traceTruncated = false;
+        int nextNodeId = 1;
+        int lastSolvedNodeId = 0;
+        int lastSolvedDepth = 0;
 
         Metrics(int maxTraceSteps) {
             this.maxTraceSteps = maxTraceSteps;
             this.trace = maxTraceSteps > 0 ? new ArrayList<>() : null;
+        }
+
+        boolean isTracing() {
+            return trace != null && maxTraceSteps > 0;
+        }
+
+        int allocateNodeId() {
+            return nextNodeId++;
         }
 
         void record(
@@ -659,7 +790,16 @@ public class BranchBoundSolver {
                 List<EliminatedCandidate> eliminated,
                 String reason,
                 int[][] board,
-                int[][] domains
+                int[][] domains,
+                String eventType,
+                String methodName,
+                int lineNumber,
+                Integer nodeId,
+                Integer parentNodeId,
+                int depth,
+                String branchStatus,
+                List<Integer> currentDomain,
+                List<Integer> previousDomain
         ) {
             if (trace == null || maxTraceSteps <= 0) return;
             if (trace.size() >= maxTraceSteps) {
@@ -676,7 +816,16 @@ public class BranchBoundSolver {
                     eliminated,
                     reason,
                     copyGrid(board),
-                    copyGrid(domains)
+                    copyGrid(domains),
+                    eventType,
+                    methodName,
+                    lineNumber,
+                    nodeId,
+                    parentNodeId,
+                    depth,
+                    branchStatus,
+                    currentDomain,
+                    previousDomain
             ));
         }
     }

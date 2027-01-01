@@ -2,51 +2,96 @@ import React from 'react';
 import {
   Activity,
   BarChart3,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FastForward,
   Pause,
   Play,
   RotateCcw,
 } from 'lucide-react';
-import { PlaybackStatus, SolverAlgorithm, SolverVisualSnapshot } from '../hooks/useSolverVisualizer';
+import {
+  ExecutionSource,
+  PlaybackStatus,
+  SolverAlgorithm,
+  SolverVisualSnapshot,
+} from '../hooks/useSolverVisualizer';
 import {
   BacktrackingTraceResponse,
+  BacktrackingTraceStep,
   BranchBoundTraceResponse,
+  BranchBoundTraceStep,
   SolverComparisonResponse,
+  SolverSourceResponse,
 } from '../types/multiplayer';
+import { JavaCodeViewer } from './JavaCodeViewer';
+import { SearchTreeVisualizer } from './SearchTreeVisualizer';
+
+interface StepMetaSummary {
+  eventType?: string;
+  methodName?: string;
+  lineNumber?: number;
+  nodeId: number | null;
+  parentNodeId: number | null;
+  depth: number;
+  branchStatus?: string;
+}
 
 interface SolverVisualizerPanelProps {
   algorithm: SolverAlgorithm;
   status: PlaybackStatus;
   speedMs: number;
   showCandidates: boolean;
+  autoApply: boolean;
   errorMsg: string;
+  noticeMsg: string;
+  executionSource: ExecutionSource | null;
   btTrace: BacktrackingTraceResponse | null;
   bnbTrace: BranchBoundTraceResponse | null;
   comparison: SolverComparisonResponse | null;
   comparing: boolean;
   visualSnapshot: SolverVisualSnapshot;
+  hasSolvedBoard: boolean;
+  activeSteps: (BacktrackingTraceStep | BranchBoundTraceStep)[];
+  currentStepMeta: StepMetaSummary | null;
+  activeSource: SolverSourceResponse;
   onSelectAlgorithm: (algo: SolverAlgorithm) => void;
   onSetSpeedMs: (ms: number) => void;
   onToggleCandidates: (show: boolean) => void;
+  onToggleAutoApply: (autoApply: boolean) => void;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
   onNextStep: () => void;
   onPrevStep: () => void;
+  onFinishNow: () => void;
+  onApplySolution: () => void;
   onReset: () => void;
   onCompare: () => void;
 }
 
 const ACTION_LABELS: Record<string, string> = {
+  ROOT_INIT: 'Root Created',
+  ROOT_CREATED: 'Root Created',
+  CELL_SELECTED: 'Cell Selected',
+  CANDIDATE_TRIED: 'Candidate Tried',
   TEST_CANDIDATE: 'Candidate Test',
+  VALUE_PLACED: 'Placed',
+  VALUE_ASSIGNED: 'Unit Forced',
   PLACE_ACCEPTED: 'Placed',
+  CONSTRAINT_CHECKED: 'Constraint Rejected',
   REJECT_CONSTRAINT: 'Constraint Rejected',
   BACKTRACK_REMOVE: 'Backtrack',
+  BACKTRACK: 'Backtrack',
   DOMAIN_REDUCTION: 'Domain Reduction',
+  DOMAIN_REDUCED: 'Domain Reduction',
+  CANDIDATE_ELIMINATED: 'Candidate Eliminated',
   MRV_SELECT: 'MRV Selected',
-  BRANCH_ASSIGN: 'Branching',
-  PRUNE_BOUND: 'Pruned Bound',
+  MRV_SELECTED: 'MRV Selected',
+  BRANCH_ASSIGN: 'Branch Created',
+  BRANCH_CREATED: 'Branch Created',
+  PRUNE_BOUND: 'Pruned Branch',
+  BRANCH_PRUNED: 'Pruned Branch',
   SOLUTION_FOUND: 'Solution Found',
 };
 
@@ -55,20 +100,30 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
   status,
   speedMs,
   showCandidates,
+  autoApply,
   errorMsg,
+  noticeMsg,
+  executionSource,
   btTrace,
   bnbTrace,
   comparison,
   comparing,
   visualSnapshot,
+  hasSolvedBoard,
+  activeSteps,
+  currentStepMeta,
+  activeSource,
   onSelectAlgorithm,
   onSetSpeedMs,
   onToggleCandidates,
+  onToggleAutoApply,
   onStart,
   onPause,
   onResume,
   onNextStep,
   onPrevStep,
+  onFinishNow,
+  onApplySolution,
   onReset,
   onCompare,
 }) => {
@@ -76,11 +131,16 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
   const activeResult = algorithm === 'BACKTRACKING' ? btTrace : bnbTrace;
 
   return (
-    <section className="board-card solver-visualizer-card">
+    <section className="board-card solver-visualizer-card" id="algorithm-visualizer-section">
       <div className="panel-header">
         <div className="title-icon-row">
           <Activity size={18} />
-          <h3>Backend Solver Visualizer</h3>
+          <h3>Algorithm Visualizer — Animated Search Tree &amp; Java Execution</h3>
+          {executionSource && (
+            <span className="algo-source-badge">
+              {executionSource === 'backend' ? 'Backend Engine' : 'Local Engine'}
+            </span>
+          )}
         </div>
         <div className="segmented-row" style={{ margin: 0 }}>
           <button
@@ -104,14 +164,14 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
 
       <p className="muted-text" style={{ marginTop: 4 }}>
         {algorithm === 'BACKTRACKING'
-          ? 'Executes the backend BacktrackingSolver in row-major order, highlighting candidate tests, placements, constraint rejections, and backtracks.'
-          : 'Executes the backend BranchBoundSolver with MRV cell selection, domain reduction, cage arithmetic bounds, tower visibility bounds, and pruning.'}
+          ? 'Executes BacktrackingSolver in row-major DFS order, synchronizing the grid, progressive search tree, and live Java lines.'
+          : 'Executes BranchBoundSolver with MRV selection, domain reduction, cage & tower visibility bounds, synchronized with search tree pruning and live Java lines.'}
       </p>
 
       <div className="solver-controls-row">
         {status === 'IDLE' || status === 'ERROR' || status === 'LOADING' ? (
           <button type="button" className="btn-primary" disabled={isBusy} onClick={onStart}>
-            <Play size={15} /> {isBusy ? 'Running Backend...' : 'Start'}
+            <Play size={15} /> {isBusy ? 'Running Solver...' : 'Start Visualizer'}
           </button>
         ) : status === 'PLAYING' ? (
           <button type="button" className="btn-primary" onClick={onPause}>
@@ -129,7 +189,7 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
           disabled={isBusy || visualSnapshot.stepIndex <= 0}
           onClick={onPrevStep}
         >
-          <ChevronLeft size={15} /> Prev Step
+          <ChevronLeft size={15} /> Previous Step
         </button>
 
         <button
@@ -148,6 +208,18 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
           <RotateCcw size={15} /> Reset
         </button>
 
+        {visualSnapshot.isActive && (
+          <button type="button" className="btn-secondary" onClick={onFinishNow}>
+            <FastForward size={15} /> {autoApply ? 'Finish & Apply' : 'Jump to End'}
+          </button>
+        )}
+
+        {visualSnapshot.isActive && hasSolvedBoard && !autoApply && (
+          <button type="button" className="btn-primary" onClick={onApplySolution}>
+            <CheckCircle2 size={15} /> Apply Solution
+          </button>
+        )}
+
         <button type="button" className="btn-secondary" disabled={comparing} onClick={onCompare}>
           <BarChart3 size={15} /> {comparing ? 'Comparing...' : 'Compare Both'}
         </button>
@@ -159,13 +231,22 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
           <input
             id="solver-speed-slider"
             type="range"
-            min={80}
-            max={1200}
-            step={40}
+            min={20}
+            max={1000}
+            step={20}
             value={speedMs}
             onChange={(e) => onSetSpeedMs(Number(e.target.value))}
           />
         </div>
+
+        <label className="solver-checkbox">
+          <input
+            type="checkbox"
+            checked={autoApply}
+            onChange={(e) => onToggleAutoApply(e.target.checked)}
+          />
+          <span>Auto-solve (apply answer when done)</span>
+        </label>
 
         {algorithm === 'BRANCH_BOUND' && (
           <label className="solver-checkbox">
@@ -216,47 +297,54 @@ export const SolverVisualizerPanel: React.FC<SolverVisualizerPanelProps> = ({
               }}
             />
           </div>
-          <div className="solver-legend-row">
-            <span className="legend-chip given">Fixed Clue</span>
-            <span className="legend-chip testing">Testing / Branching</span>
-            <span className="legend-chip accepted">Accepted / Reduced</span>
-            <span className="legend-chip rejected">Rejected / Backtrack</span>
-            {algorithm === 'BRANCH_BOUND' && (
-              <>
-                <span className="legend-chip mrv">MRV Selected</span>
-                <span className="legend-chip pruned">Pruned Bound</span>
-              </>
-            )}
+          <div
+            className={`validation-banner ${
+              visualSnapshot.stepAction === 'REJECT_CONSTRAINT' ||
+              visualSnapshot.stepAction === 'BACKTRACK_REMOVE' ||
+              visualSnapshot.stepAction === 'PRUNE_BOUND' ||
+              visualSnapshot.stepAction === 'BACKTRACK'
+                ? 'has-errors'
+                : ''
+            }`}
+          >
+            <div>
+              <strong>
+                Step {visualSnapshot.stepIndex + 1} / {visualSnapshot.totalSteps}
+                {' • '}
+                {ACTION_LABELS[currentStepMeta?.eventType ?? visualSnapshot.stepAction ?? ''] ??
+                  visualSnapshot.stepAction}
+                :
+              </strong>{' '}
+              {visualSnapshot.stepReason}
+              {visualSnapshot.traceTruncated && (
+                <div className="muted-text">
+                  Trace capped at {visualSnapshot.totalSteps} recorded steps; backend metrics remain exact.
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}
 
-      {visualSnapshot.isActive && (
-        <div
-          className={`validation-banner ${
-            visualSnapshot.stepAction === 'REJECT_CONSTRAINT' ||
-            visualSnapshot.stepAction === 'BACKTRACK_REMOVE' ||
-            visualSnapshot.stepAction === 'PRUNE_BOUND'
-              ? 'has-errors'
-              : ''
-          }`}
-        >
-          <div>
-            <strong>
-              Step {visualSnapshot.stepIndex + 1} / {visualSnapshot.totalSteps}
-              {visualSnapshot.stepAction
-                ? ` • ${ACTION_LABELS[visualSnapshot.stepAction] ?? visualSnapshot.stepAction}`
-                : ''}
-              :
-            </strong>{' '}
-            {visualSnapshot.stepReason}
-            {visualSnapshot.traceTruncated && (
-              <div className="muted-text">
-                Trace capped at {visualSnapshot.totalSteps} recorded steps; backend metrics remain exact.
-              </div>
-            )}
-          </div>
-        </div>
+      {/* Synchronized Animated Search Tree + Live Java Source Code Viewer */}
+      <div className="algo-dual-views">
+        <SearchTreeVisualizer
+          algorithm={algorithm}
+          steps={activeSteps}
+          stepIndex={visualSnapshot.stepIndex}
+          solved={Boolean(activeResult?.solved)}
+        />
+        <JavaCodeViewer
+          source={activeSource}
+          activeMethod={currentStepMeta?.methodName}
+          activeLineNumber={currentStepMeta?.lineNumber}
+        />
+      </div>
+
+      {noticeMsg && (
+        <p className="muted-text" style={{ marginTop: 8 }}>
+          {noticeMsg}
+        </p>
       )}
 
       {errorMsg && <div className="inline-error">{errorMsg}</div>}

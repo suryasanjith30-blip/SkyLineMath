@@ -1,19 +1,8 @@
 export type GameType = 'KEEN' | 'TOWERS' | 'COMBINED';
 export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
-export type RoomStatus = 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED' | 'CANCELLED';
-export type MatchStatus = 'IN_PROGRESS' | 'COMPLETED' | 'EXPIRED' | 'CANCELLED';
-export type ConnectionStatus = 'ONLINE' | 'DISCONNECTED' | 'LEFT';
-export type MatchOutcome = 'PLAYER_1_WIN' | 'PLAYER_2_WIN' | 'DRAW' | 'CANCELLED';
-export type WinReason =
-  | 'FIRST_COMPLETION'
-  | 'TIME_EXPIRED_MORE_CELLS'
-  | 'TIME_EXPIRED_TIE'
-  | 'OPPONENT_LEFT'
-  | 'DISCONNECT_TIMEOUT'
-  | 'CANCELLED';
 export type CageOperation = 'ADD' | 'SUB' | 'MUL' | 'DIV' | 'NONE';
 
-export type PlayMode = 'SINGLE' | 'VS_AI' | 'LOCAL_MULTIPLAYER' | 'ONLINE_MULTIPLAYER';
+export type PlayMode = 'SINGLE' | 'VS_AI' | 'LOCAL_MULTIPLAYER';
 
 export interface CellCoord {
   row: number;
@@ -43,152 +32,19 @@ export interface PuzzlePublicConfig {
   towerClues: TowerCluesDto | null;
 }
 
-export interface PlayerPublicDto {
-  slot: number;
-  name: string;
-  host: boolean;
-  ready: boolean;
-  connectionStatus: ConnectionStatus;
-  rematchRequested: boolean;
-}
-
-export interface RoomSnapshotDto {
-  roomCode: string;
-  gameType: GameType;
-  gridSize: number;
-  difficulty: Difficulty;
-  status: RoomStatus;
-  timerEnabled: boolean;
-  timerDurationSeconds: number | null;
-  expiresAtEpochMs: number;
-  players: PlayerPublicDto[];
-  rematchRoomCode: string | null;
-}
-
-export interface RoomJoinedResponse {
-  roomCode: string;
-  playerSlot: number;
-  playerToken: string;
-  playerName: string;
-  room: RoomSnapshotDto;
-}
-
-export interface PlayerProgressPublicDto {
-  slot: number;
-  name: string;
-  connectionStatus: ConnectionStatus;
-  filledCells: number;
-  correctCells: number;
-  totalCells: number;
-  completionPercentage: number;
-  errorCount: number;
-  hintsUsed: number;
-  completed: boolean;
-  completionTimeMs: number | null;
-}
-
-export interface TimerSyncPayload {
-  timerEnabled: boolean;
-  durationSeconds: number | null;
-  startedAtEpochMs: number;
-  expiresAtEpochMs: number | null;
-  serverNowEpochMs: number;
-  remainingSeconds: number | null;
-  elapsedSeconds: number;
-}
-
-export interface MatchStartPayload {
-  matchId: number;
-  roomCode: string;
-  puzzle: PuzzlePublicConfig;
-  timer: TimerSyncPayload;
-  players: PlayerProgressPublicDto[];
-}
-
-export interface MoveFeedbackPayload {
-  accepted: boolean;
-  row: number;
-  col: number;
-  value: number;
-  board: number[][];
-  errorCells: CellCoord[];
-  yourProgress: PlayerProgressPublicDto;
-  message: string;
-}
-
-export interface MatchResultDto {
-  matchId: number;
-  roomCode: string;
-  gameType: GameType;
-  gridSize: number;
-  difficulty: Difficulty;
-  timerEnabled: boolean;
-  timerDurationSeconds: number | null;
-  outcome: MatchOutcome;
-  winReason: WinReason;
-  winnerSlot: number | null;
-  winnerName: string | null;
-  player1Name: string;
-  player1CorrectCells: number;
-  player1CompletionPct: number;
-  player1CompletionTimeMs: number | null;
-  player2Name: string;
-  player2CorrectCells: number;
-  player2CompletionPct: number;
-  player2CompletionTimeMs: number | null;
-  totalCells: number;
-  matchDurationMs: number;
-  solution: number[][] | null;
-  createdAtEpochMs: number;
-}
-
-export interface PrivateBoardSyncPayload {
-  matchId: number | null;
-  roomCode: string;
-  yourSlot: number;
-  room: RoomSnapshotDto;
-  puzzle: PuzzlePublicConfig | null;
-  yourBoard: number[][] | null;
-  errorCells: CellCoord[];
-  yourProgress: PlayerProgressPublicDto | null;
-  opponentProgress: PlayerProgressPublicDto | null;
-  timer: TimerSyncPayload | null;
-  result: MatchResultDto | null;
-}
-
-export interface MatchEventPayload<T = unknown> {
-  eventType:
-    | 'PLAYER_JOINED'
-    | 'PLAYER_READY_CHANGED'
-    | 'MATCH_STARTED'
-    | 'PROGRESS_UPDATED'
-    | 'TIMER_SYNC'
-    | 'PLAYER_DISCONNECTED'
-    | 'PLAYER_RECONNECTED'
-    | 'PLAYER_LEFT'
-    | 'ROOM_CANCELLED'
-    | 'ROOM_EXPIRED'
-    | 'MATCH_FINISHED'
-    | 'REMATCH_REQUESTED'
-    | 'REMATCH_CREATED';
-  roomCode: string;
-  serverNowEpochMs: number;
-  payload: T;
-}
-
 export interface TimerConfig {
   timerEnabled: boolean;
   durationMinutes: number | null;
 }
 
-export interface CreateRoomPayload {
-  playerName: string;
-  gameType: GameType;
-  gridSize: number;
-  difficulty: Difficulty;
-  timerEnabled: boolean;
-  timerDurationMinutes: number | null;
-}
+export type BranchStatus =
+  | 'UNEXPLORED'
+  | 'EXPLORING'
+  | 'VALID_CANDIDATE'
+  | 'REJECTED'
+  | 'PRUNED'
+  | 'BACKTRACKED'
+  | 'SOLUTION_PATH';
 
 export type BacktrackingTraceAction =
   | 'TEST_CANDIDATE'
@@ -205,6 +61,13 @@ export interface BacktrackingTraceStep {
   value: number;
   reason: string;
   boardSnapshot: number[][];
+  eventType?: string;
+  methodName?: string;
+  lineNumber?: number;
+  nodeId?: number | null;
+  parentNodeId?: number | null;
+  depth?: number;
+  branchStatus?: BranchStatus | string;
 }
 
 export interface BacktrackingTraceResponse {
@@ -221,6 +84,7 @@ export type BranchBoundTraceAction =
   | 'MRV_SELECT'
   | 'BRANCH_ASSIGN'
   | 'PRUNE_BOUND'
+  | 'BACKTRACK'
   | 'SOLUTION_FOUND';
 
 export type BoundSource =
@@ -254,6 +118,15 @@ export interface BranchBoundTraceStep {
   reason: string;
   boardSnapshot: number[][];
   domainsSnapshot: number[][];
+  eventType?: string;
+  methodName?: string;
+  lineNumber?: number;
+  nodeId?: number | null;
+  parentNodeId?: number | null;
+  depth?: number;
+  branchStatus?: BranchStatus | string;
+  currentDomain?: number[];
+  previousDomain?: number[];
 }
 
 export interface BranchBoundTraceResponse {
@@ -270,4 +143,22 @@ export interface BranchBoundTraceResponse {
 export interface SolverComparisonResponse {
   backtracking: BacktrackingTraceResponse;
   branchBound: BranchBoundTraceResponse;
+}
+
+export interface SolverSourceLine {
+  lineNumber: number;
+  text: string;
+}
+
+export interface SolverMethodSection {
+  methodName: string;
+  startLine: number;
+  endLine: number;
+  lines: SolverSourceLine[];
+}
+
+export interface SolverSourceResponse {
+  algorithm: string;
+  className: string;
+  sections: SolverMethodSection[];
 }

@@ -15,7 +15,6 @@ const MODE_LABELS: Record<PlayMode, string> = {
   SINGLE: 'Single Player',
   VS_AI: 'VS AI',
   LOCAL_MULTIPLAYER: 'Local Multiplayer (Same Device)',
-  ONLINE_MULTIPLAYER: 'Online Multiplayer (Private Room)',
 };
 
 export const TimerConfigModal: React.FC<TimerConfigModalProps> = ({
@@ -49,9 +48,7 @@ export const TimerConfigModal: React.FC<TimerConfigModalProps> = ({
       <div className="timer-config-badge">{MODE_LABELS[mode]}</div>
       <h3>Would you like to enable the timer?</h3>
       <p className="muted-text">
-        {mode === 'ONLINE_MULTIPLAYER'
-          ? 'Online matches use one authoritative server-side timer synchronized across both devices.'
-          : mode === 'LOCAL_MULTIPLAYER'
+        {mode === 'LOCAL_MULTIPLAYER'
           ? 'Local matches synchronize one official timer across both player boards.'
           : 'Choose whether to race against a countdown or play with unlimited time.'}
       </p>

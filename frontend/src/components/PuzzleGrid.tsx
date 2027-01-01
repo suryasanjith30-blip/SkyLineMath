@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { playTactileClick } from '../hooks/useGameSettings';
 import { SolverCellVisualState } from '../hooks/useSolverVisualizer';
 import { CageDto, CellCoord, PuzzlePublicConfig } from '../types/multiplayer';
 
@@ -8,6 +9,9 @@ interface PuzzleGridProps {
   selectedCell: CellCoord | null;
   errorCells: CellCoord[];
   disabled?: boolean;
+  highlightPeers?: boolean;
+  showKeyboardHints?: boolean;
+  soundEnabled?: boolean;
   solverActive?: boolean;
   solverCellStates?: Map<string, SolverCellVisualState>;
   solverCandidateMasks?: number[][] | null;
@@ -38,6 +42,9 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
   selectedCell,
   errorCells,
   disabled = false,
+  highlightPeers = true,
+  showKeyboardHints = true,
+  soundEnabled = false,
   solverActive = false,
   solverCellStates,
   solverCandidateMasks,
@@ -63,6 +70,14 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
 
   const errorSet = React.useMemo(() => new Set(errorCells.map((e) => `${e.row},${e.col}`)), [errorCells]);
 
+  const triggerChange = React.useCallback(
+    (row: number, col: number, value: number) => {
+      playTactileClick(soundEnabled);
+      onChangeCell(row, col, value);
+    },
+    [soundEnabled, onChangeCell]
+  );
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (disabled || !selectedCell) return;
@@ -71,10 +86,10 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
 
       if (e.key >= '1' && e.key <= String(n)) {
         e.preventDefault();
-        onChangeCell(row, col, Number(e.key));
+        triggerChange(row, col, Number(e.key));
       } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
         e.preventDefault();
-        onChangeCell(row, col, 0);
+        triggerChange(row, col, 0);
       } else if (e.key === 'ArrowUp' && row > 0) {
         e.preventDefault();
         onSelectCell({ row: row - 1, col });
@@ -91,7 +106,7 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [disabled, selectedCell, n, puzzle.initialGrid, onChangeCell, onSelectCell]);
+  }, [disabled, selectedCell, n, puzzle.initialGrid, triggerChange, onSelectCell]);
 
   const getCageBorders = (r: number, c: number): React.CSSProperties => {
     if (!showCages) return {};
@@ -144,9 +159,13 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
               const val = board[r]?.[c] ?? 0;
               const isGiven = puzzle.initialGrid[r][c] !== 0;
               const isSelected = selectedCell?.row === r && selectedCell?.col === c;
-              const isPeer = !isSelected && selectedCell !== null && (selectedCell.row === r || selectedCell.col === c);
+              const isPeer =
+                highlightPeers &&
+                !isSelected &&
+                selectedCell !== null &&
+                (selectedCell.row === r || selectedCell.col === c);
               const selectedVal = selectedCell ? (board[selectedCell.row]?.[selectedCell.col] ?? 0) : 0;
-              const isSameVal = !isSelected && selectedVal > 0 && val === selectedVal;
+              const isSameVal = highlightPeers && !isSelected && selectedVal > 0 && val === selectedVal;
               const isError = errorSet.has(`${r},${c}`);
               const cageMeta = cageLookup.get(`${r},${c}`);
               const cellKey = `${r},${c}`;
@@ -233,7 +252,7 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
             type="button"
             disabled={disabled || !selectedCell || puzzle.initialGrid[selectedCell.row][selectedCell.col] !== 0}
             className="digit-btn"
-            onClick={() => selectedCell && onChangeCell(selectedCell.row, selectedCell.col, num)}
+            onClick={() => selectedCell && triggerChange(selectedCell.row, selectedCell.col, num)}
           >
             {num}
           </button>
@@ -242,12 +261,16 @@ export const PuzzleGrid: React.FC<PuzzleGridProps> = ({
           type="button"
           disabled={disabled || !selectedCell || puzzle.initialGrid[selectedCell.row][selectedCell.col] !== 0}
           className="digit-btn clear-btn"
-          onClick={() => selectedCell && onChangeCell(selectedCell.row, selectedCell.col, 0)}
+          onClick={() => selectedCell && triggerChange(selectedCell.row, selectedCell.col, 0)}
         >
           Clear
         </button>
       </div>
-      <span className="keyboard-hint">Tip: Click any cell and type 1–{n}, Backspace to clear, or Arrow keys to navigate.</span>
+      {showKeyboardHints && (
+        <span className="keyboard-hint">
+          Tip: Click any cell and type 1–{n}, Backspace to clear, or Arrow keys to navigate.
+        </span>
+      )}
     </div>
   );
 };

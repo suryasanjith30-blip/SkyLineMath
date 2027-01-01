@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Lightbulb, RotateCcw, Trophy, Undo2 } from 'lucide-react';
 import { CellCoord, Difficulty, GameType, PuzzlePublicConfig, TimerConfig } from '../types/multiplayer';
+import { GameSettings } from '../types/settings';
 import {
   generateLocalPuzzle,
   LocalValidationResult,
@@ -16,6 +17,7 @@ interface LocalMultiplayerBoardProps {
   gridSize: number;
   difficulty: Difficulty;
   timerConfig: TimerConfig;
+  settings?: GameSettings;
   onExit: () => void;
 }
 
@@ -57,6 +59,7 @@ export const LocalMultiplayerBoard: React.FC<LocalMultiplayerBoardProps> = ({
   gridSize,
   difficulty,
   timerConfig,
+  settings,
   onExit,
 }) => {
   const [puzzleData, setPuzzleData] = useState<{ config: PuzzlePublicConfig; solution: number[][] }>(() =>
@@ -281,6 +284,9 @@ export const LocalMultiplayerBoard: React.FC<LocalMultiplayerBoardProps> = ({
         selectedCell={state.selectedCell}
         errorCells={state.validation.errorCells}
         disabled={Boolean(result)}
+        highlightPeers={settings?.highlightPeers}
+        showKeyboardHints={settings?.showKeyboardHints}
+        soundEnabled={settings?.soundEnabled}
         onSelectCell={(coord) => setState((prev) => ({ ...prev, selectedCell: coord }))}
         onChangeCell={(r, c, v) => updatePlayerCell(slot, r, c, v)}
       />
@@ -309,14 +315,16 @@ export const LocalMultiplayerBoard: React.FC<LocalMultiplayerBoardProps> = ({
         <span>{state.feedbackText}</span>
       </div>
 
-      <TowerMap3D
-        board={state.board}
-        initialGrid={puzzleData.config.initialGrid}
-        gridSize={puzzleData.config.gridSize}
-        selectedCell={state.selectedCell}
-        errorCells={state.validation.errorCells}
-        title={`${name} — 3D Towers`}
-      />
+      {settings?.show3DMap !== false && (
+        <TowerMap3D
+          board={state.board}
+          initialGrid={puzzleData.config.initialGrid}
+          gridSize={puzzleData.config.gridSize}
+          selectedCell={state.selectedCell}
+          errorCells={state.validation.errorCells}
+          title={`${name} — 3D Towers`}
+        />
+      )}
     </section>
   );
 
