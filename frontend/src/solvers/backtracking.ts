@@ -14,12 +14,14 @@ export interface BacktrackingSolveResult {
   elapsedMs: number;
 }
 
+// Checks whether a cage satisfies its target based on the filled cells.
 function checkCagePartialOrFull(board: number[][], cage: CageDto): boolean {
   let filled = 0;
   let sum = 0;
   let prod = 1;
   const vals: number[] = [];
 
+  // Collect values from the cells belonging to the current cage.
   for (const cell of cage.cells) {
     const v = board[cell.row][cell.col];
     if (v > 0) {
@@ -49,6 +51,7 @@ function checkCagePartialOrFull(board: number[][], cage: CageDto): boolean {
   }
 }
 
+// Solves the puzzle using backtracking and returns the final result.
 export function solveWithBacktracking(config: PuzzlePublicConfig): BacktrackingSolveResult {
   const trace = solveBacktrackingWithTrace(config, 0);
   return {
@@ -64,15 +67,23 @@ export function solveBacktrackingWithTrace(
   maxTraceSteps = 1500
 ): BacktrackingTraceResponse {
   const start = performance.now();
+
+  // Limits the number of recorded steps to avoid creating a very large trace.
   const cap = maxTraceSteps > 0 ? Math.min(maxTraceSteps, 5000) : 0;
   const n = config.gridSize;
   const totalCells = n * n;
+
+  // Creates a working copy of the initial puzzle without modifying the original.
   const board: number[][] = config.initialGrid.map((r) => [...r]);
   const fixed: boolean[][] = config.initialGrid.map((r) => r.map((v) => v > 0));
+
+  // Bit masks track the numbers already used in each row and column.
   const rowUsed = new Array<number>(n).fill(0);
   const colUsed = new Array<number>(n).fill(0);
   const rowFilled = new Array<number>(n).fill(0);
   const colFilled = new Array<number>(n).fill(0);
+
+  // Stores the cage information for each cell.
   const cageByCell: (CageDto | null)[][] = Array.from({ length: n }, () => Array(n).fill(null));
   const steps: BacktrackingTraceStep[] = [];
   let traceTruncated = false;
@@ -80,6 +91,7 @@ export function solveBacktrackingWithTrace(
   let lastAcceptedNodeId = 0;
   let lastDepth = 0;
 
+  // Records each action performed during the backtracking process.
   const record = (
     action: BacktrackingTraceAction,
     row: number,
@@ -99,6 +111,8 @@ export function solveBacktrackingWithTrace(
       traceTruncated = true;
       return;
     }
+
+    // Saves the current board state along with the action details.
     steps.push({
       stepIndex: steps.length,
       action,
@@ -117,6 +131,7 @@ export function solveBacktrackingWithTrace(
     });
   };
 
+  // Maps every cage to its corresponding grid cells.
   if (config.cages) {
     for (const cage of config.cages) {
       for (const cell of cage.cells) {
@@ -125,6 +140,7 @@ export function solveBacktrackingWithTrace(
     }
   }
 
+  // Checks whether the initially provided numbers are valid.
   let initialValid = true;
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
@@ -144,6 +160,7 @@ export function solveBacktrackingWithTrace(
 
   let nodesVisited = 0;
 
+  // Checks cage and tower constraints after placing a candidate value.
   const consistencyReason = (r: number, c: number): { message: string; methodName: string; lineNumber: number } | null => {
     const cage = cageByCell[r][c];
     if ((config.gameType === 'KEEN' || config.gameType === 'COMBINED') && cage) {
@@ -194,10 +211,15 @@ export function solveBacktrackingWithTrace(
     return null;
   };
 
+  // Recursive function that tries possible values and backtracks when needed.
   const backtrack = (idx: number, parentNodeId: number, depth: number): boolean => {
+    // Reaching the last cell means the puzzle has been solved.
     if (idx === totalCells) return true;
+
     const r = Math.floor(idx / n);
     const c = idx % n;
+
+    // Skip cells that already contain fixed values.
     if (fixed[r][c]) return backtrack(idx + 1, parentNodeId, depth);
 
     record(
@@ -215,6 +237,7 @@ export function solveBacktrackingWithTrace(
       'EXPLORING'
     );
 
+    // Combines row and column masks to find unavailable values.
     const usedMask = rowUsed[r] | colUsed[c];
     for (let v = 1; v <= n; v++) {
       const bit = 1 << v;
@@ -223,6 +246,8 @@ export function solveBacktrackingWithTrace(
       const childNodeId = nextNodeId++;
       const childDepth = depth + 1;
       nodesVisited++;
+
+      // Temporarily places a candidate in the current cell.
       board[r][c] = v;
       rowUsed[r] |= bit;
       colUsed[c] |= bit;
@@ -248,6 +273,8 @@ export function solveBacktrackingWithTrace(
       if (violation === null) {
         lastAcceptedNodeId = childNodeId;
         lastDepth = childDepth;
+
+        // If the candidate is valid, continue searching deeper using DFS.
         record(
           'PLACE_ACCEPTED',
           r,
@@ -262,14 +289,18 @@ export function solveBacktrackingWithTrace(
           childDepth,
           'VALID_CANDIDATE'
         );
+
         if (backtrack(idx + 1, childNodeId, childDepth)) {
           return true;
         }
+
+        // Removes the candidate if the deeper recursive branch fails.
         board[r][c] = 0;
         rowUsed[r] &= ~bit;
         colUsed[c] &= ~bit;
         rowFilled[r]--;
         colFilled[c]--;
+
         record(
           'BACKTRACK_REMOVE',
           r,
@@ -285,6 +316,7 @@ export function solveBacktrackingWithTrace(
           'BACKTRACKED'
         );
       } else {
+        // Rejects candidates that violate the puzzle constraints.
         record(
           'REJECT_CONSTRAINT',
           r,
@@ -299,6 +331,8 @@ export function solveBacktrackingWithTrace(
           childDepth,
           'REJECTED'
         );
+
+        // Resets the cell and updates row and column tracking.
         board[r][c] = 0;
         rowUsed[r] &= ~bit;
         colUsed[c] &= ~bit;
@@ -309,6 +343,7 @@ export function solveBacktrackingWithTrace(
     return false;
   };
 
+  // Creates the root node and starts the recursive backtracking search.
   record(
     'TEST_CANDIDATE',
     -1,
@@ -323,7 +358,10 @@ export function solveBacktrackingWithTrace(
     0,
     'EXPLORING'
   );
+
   const solved = initialValid && backtrack(0, 0, 0);
+
+  // Records the successful completion of the puzzle.
   if (solved) {
     record(
       'SOLUTION_FOUND',
