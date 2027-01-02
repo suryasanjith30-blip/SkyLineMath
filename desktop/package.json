@@ -1,0 +1,59 @@
+{
+  "name": "keen-towers-desktop",
+  "version": "1.0.0",
+  "description": "Keen + Towers — Offline Windows Desktop Application",
+  "author": "SkyLineMath",
+  "main": "main.js",
+  "scripts": {
+    "prepare:web": "node scripts/copy-frontend.mjs",
+    "start": "npm run prepare:web && electron .",
+    "icon": "node scripts/generate-icon.mjs",
+    "build:win": "npm run icon && npm run prepare:web && electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.skylinemath.keentowers",
+    "productName": "Keen + Towers",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Keen-Towers-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "Keen-Towers-${version}-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Keen + Towers"
+    }
+  }
+}

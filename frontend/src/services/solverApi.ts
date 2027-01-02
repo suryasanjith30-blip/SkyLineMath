@@ -7,8 +7,13 @@ import {
 } from '../types/multiplayer';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const IS_FILE_PROTOCOL =
+  typeof window !== 'undefined' && window.location.protocol === 'file:';
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!API_BASE && IS_FILE_PROTOCOL) {
+    throw new Error('Offline desktop mode: using built-in local solver.');
+  }
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
